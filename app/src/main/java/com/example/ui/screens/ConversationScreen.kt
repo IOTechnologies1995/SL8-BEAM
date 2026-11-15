@@ -1,0 +1,701 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.provider.ContactsContract
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.MessageEntity
+import com.example.model.ChannelType
+import com.example.model.MessageDeliveryStatus
+import com.example.model.RecipientInfo
+import com.example.ui.components.AttachmentChip
+import com.example.ui.components.BeamHudBackground
+import com.example.ui.components.CyberSurfaceCard
+import com.example.ui.components.ProtocolBadge
+import com.example.ui.components.ScheduleBeamDialog
+import com.example.ui.components.accentColor
+import com.example.ui.components.beamFieldColors
+import com.example.ui.components.formatMessageTime
+import com.example.ui.components.iconVector
+import com.example.ui.theme.CoolGrey
+import com.example.ui.theme.CyanDeepContainer
+import com.example.ui.theme.CyanLaser
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.ErrorCrimson
+import com.example.ui.theme.GunmetalCard
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.SteelHairline
+import com.example.ui.theme.TealSignal
+import com.example.ui.theme.TitaniumWhite
+import com.example.ui.theme.VoidBlack
+import com.example.ui.theme.WarningAmber
+import com.example.ui.viewmodel.ChatViewModel
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ConversationScreen(
+    viewModel: ChatViewModel,
+    showBackButton: Boolean,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (showBackButton) {
+        BackHandler(onBack = onBack)
+    }
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val conv = uiState.conversation
+    val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var showRecipientsDialog by remember { mutableStateOf(false) }
+
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
+    ) { uris ->
+        viewModel.addAttachmentsFromUris(uris)
+    }
+
+    val documentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        viewModel.addAttachmentsFromUris(uris)
+    }
+
+    LaunchedEffect(uiState.statusBanner) {
+        val msg = uiState.statusBanner ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearBanner()
+    }
+
+    LaunchedEffect(uiState.messages.size) {
+        if (uiState.messages.isNotEmpty()) {
+            listState.animateScrollToItem(uiState.messages.lastIndex)
+        }
+    }
+
+    BeamHudBackground(modifier = modifier) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .imePadding()
+            ) {
+                // Top Sharp HUD Header
+                Surface(
+                    color = ObsidianSurface.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, SteelHairline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (showBackButton) {
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.testTag("chat_back_button")
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back to Inbox",
+                                        tint = CyanPulse
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = conv?.title ?: "Loading channel...",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = PureWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (conv != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (conv.isGroup) {
+                                                "GROUP • ${conv.recipients.size} NODES"
+                                            } else {
+                                                conv.recipients.firstOrNull()?.address
+                                                    ?.ifBlank { conv.externalTargetId }
+                                                    ?: conv.externalTargetId.ifBlank { conv.channelType.displayName }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CoolGrey,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (conv.channelType == ChannelType.RCS || conv.rcsCapabilitiesActive) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Bolt,
+                                                    contentDescription = null,
+                                                    tint = CyanLaser,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = "RCS CAPABLE",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CyanLaser
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (conv != null) {
+                                IconButton(
+                                    onClick = viewModel::syncActiveChannel,
+                                    modifier = Modifier.testTag("sync_channel_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Sync,
+                                        contentDescription = "Sync incoming messages",
+                                        tint = CyanPulse
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showRecipientsDialog = true },
+                                    modifier = Modifier.testTag("edit_recipients_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Group,
+                                        contentDescription = "Manage group recipients",
+                                        tint = TitaniumWhite
+                                    )
+                                }
+                            }
+                        }
+
+                        // Live 6-Protocol Switcher Bar
+                        if (conv != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ChannelType.entries.forEach { channel ->
+                                    val selected = conv.channelType == channel
+                                    val accent = channel.accentColor()
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.switchChannel(channel) },
+                                        modifier = Modifier.testTag("switch_channel_${channel.name.lowercase()}"),
+                                        shape = CutCornerShape(4.dp),
+                                        label = {
+                                            Text(channel.protocolTag, style = MaterialTheme.typography.labelSmall)
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = channel.iconVector(),
+                                                contentDescription = null,
+                                                tint = accent,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = GunmetalCard,
+                                            labelColor = CoolGrey,
+                                            selectedContainerColor = accent.copy(alpha = 0.2f),
+                                            selectedLabelColor = PureWhite
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = SteelHairline,
+                                            selectedBorderColor = accent
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        // Email Subject Bar
+                        if (conv?.channelType == ChannelType.EMAIL) {
+                            OutlinedTextField(
+                                value = uiState.draftSubject,
+                                onValueChange = viewModel::onSubjectChanged,
+                                label = { Text("Email Subject") },
+                                singleLine = true,
+                                colors = beamFieldColors(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("chat_email_subject_input")
+                            )
+                        }
+                    }
+                }
+
+                // Messages Feed
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("message_list"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (uiState.messages.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 32.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Channel encrypted & idle. Compose below or attach files.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = CoolGrey
+                                )
+                            }
+                        }
+                    }
+                    items(uiState.messages, key = { it.id }) { msg ->
+                        MessageBubbleRow(
+                            message = msg,
+                            onAttachmentClick = viewModel::openAttachment
+                        )
+                    }
+                }
+
+                // Pending Attachments Tray
+                if (uiState.pendingAttachments.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ObsidianSurface.copy(alpha = 0.92f))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        uiState.pendingAttachments.forEach { item ->
+                            AttachmentChip(
+                                attachment = item,
+                                onRemove = { viewModel.removeAttachment(item.uriString) }
+                            )
+                        }
+                    }
+                }
+
+                // Sharp Composer Dock
+                Surface(
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.dp, SteelHairline)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box {
+                            IconButton(
+                                onClick = { showAttachMenu = true },
+                                modifier = Modifier.testTag("attach_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.AttachFile,
+                                    contentDescription = "Attach file or media",
+                                    tint = CyanPulse
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showAttachMenu,
+                                onDismissRequest = { showAttachMenu = false },
+                                containerColor = GunmetalCard
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Photo / Video (Photo Picker)", color = PureWhite) },
+                                    leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = CyanPulse) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        mediaPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                        )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Document / File", color = PureWhite) },
+                                    leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null, tint = TealSignal) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        documentPicker.launch(arrayOf("*/*"))
+                                    }
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { showScheduleDialog = true },
+                            modifier = Modifier.testTag("schedule_beam_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Schedule,
+                                contentDescription = "Schedule beam",
+                                tint = CyanLaser
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = uiState.draftText,
+                            onValueChange = viewModel::onDraftChanged,
+                            placeholder = {
+                                Text("Transmit via ${conv?.channelType?.protocolTag ?: "BEAM"}...")
+                            },
+                            maxLines = 4,
+                            shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
+                            colors = beamFieldColors(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("composer_input")
+                        )
+
+                        Button(
+                            onClick = viewModel::sendNow,
+                            enabled = !uiState.isBusy && (uiState.draftText.isNotBlank() || uiState.pendingAttachments.isNotEmpty()),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .testTag("send_beam_button"),
+                            shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanPulse,
+                                contentColor = VoidBlack,
+                                disabledContainerColor = SlateSurface,
+                                disabledContentColor = CoolGrey
+                            )
+                        ) {
+                            if (uiState.isBusy) {
+                                CircularProgressIndicator(
+                                    color = VoidBlack,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send beam"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showScheduleDialog) {
+        ScheduleBeamDialog(
+            onDismiss = { showScheduleDialog = false },
+            onConfirm = { targetMillis ->
+                showScheduleDialog = false
+                viewModel.scheduleBeam(targetMillis)
+            }
+        )
+    }
+
+    if (showRecipientsDialog && conv != null) {
+        GroupRecipientsDialog(
+            currentRecipients = conv.recipients,
+            onResolveContact = viewModel::resolveContact,
+            onDismiss = { showRecipientsDialog = false },
+            onSave = { updated ->
+                showRecipientsDialog = false
+                viewModel.updateRecipients(updated)
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MessageBubbleRow(
+    message: MessageEntity,
+    onAttachmentClick: (com.example.model.AttachmentItem) -> Unit
+) {
+    val isMe = message.isFromMe
+    val accent = message.channelType.accentColor()
+    val shape = if (isMe) {
+        CutCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 2.dp, bottomEnd = 10.dp)
+    } else {
+        CutCornerShape(topStart = 2.dp, topEnd = 10.dp, bottomEnd = 10.dp, bottomStart = 10.dp)
+    }
+
+    val containerColor = if (isMe) CyanDeepContainer else GunmetalCard
+    val borderColor = if (isMe) CyanPulse.copy(alpha = 0.65f) else SteelHairline
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .clip(shape)
+                .background(containerColor)
+                .border(BorderStroke(1.dp, borderColor), shape)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (!isMe) {
+                Text(
+                    text = message.senderName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (message.channelType == ChannelType.EMAIL && message.subject.isNotBlank()) {
+                Text(
+                    text = "SUBJ: ${message.subject}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanLaser
+                )
+            }
+
+            if (message.body.isNotBlank()) {
+                Text(
+                    text = message.body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = PureWhite
+                )
+            }
+
+            if (message.attachments.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    message.attachments.forEach { att ->
+                        AttachmentChip(
+                            attachment = att,
+                            onClick = { onAttachmentClick(att) }
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ProtocolBadge(channelType = message.channelType, compact = true)
+                Text(
+                    text = formatMessageTime(message.timestamp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CoolGrey
+                )
+                if (isMe) {
+                    val statusColor = when (message.status) {
+                        MessageDeliveryStatus.DELIVERED -> TealSignal
+                        MessageDeliveryStatus.FAILED -> ErrorCrimson
+                        MessageDeliveryStatus.SENDING -> WarningAmber
+                        else -> CyanLaser
+                    }
+                    Text(
+                        text = "• ${message.status.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroupRecipientsDialog(
+    currentRecipients: List<RecipientInfo>,
+    onResolveContact: (android.net.Uri) -> RecipientInfo?,
+    onDismiss: () -> Unit,
+    onSave: (List<RecipientInfo>) -> Unit
+) {
+    val editable = remember(currentRecipients) {
+        mutableStateListOf<RecipientInfo>().apply { addAll(currentRecipients) }
+    }
+    var newAddress by remember { mutableStateOf("") }
+    val contactPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val uri = res.data?.data ?: return@rememberLauncherForActivityResult
+        onResolveContact(uri)?.let { info ->
+            if (editable.none { it.address.equals(info.address, ignoreCase = true) }) {
+                editable.add(info)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = GunmetalCard,
+        shape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp),
+        title = { Text("GROUP NODES (${editable.size})", color = PureWhite) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    editable.forEach { rec ->
+                        FilterChip(
+                            selected = true,
+                            onClick = { editable.remove(rec) },
+                            label = { Text("${rec.name} (${rec.address}) ✕", style = MaterialTheme.typography.labelSmall) },
+                            shape = CutCornerShape(4.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SlateSurface,
+                                selectedLabelColor = PureWhite
+                            )
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = newAddress,
+                        onValueChange = { newAddress = it },
+                        label = { Text("Phone or Email") },
+                        singleLine = true,
+                        colors = beamFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            val clean = newAddress.trim()
+                            if (clean.isNotEmpty() && editable.none { it.address == clean }) {
+                                editable.add(RecipientInfo(clean, clean))
+                                newAddress = ""
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Filled.PersonAdd, contentDescription = "Add node", tint = CyanPulse)
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        contactPicker.launch(
+                            Intent(Intent.ACTION_PICK).apply {
+                                type = ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
+                            }
+                        )
+                    }
+                ) {
+                    Text("+ Import Phone Contact", color = CyanPulse)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(editable.toList()) },
+                shape = CutCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = CyanPulse, contentColor = VoidBlack)
+            ) {
+                Text("SAVE NODES")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("CANCEL", color = CoolGrey)
+            }
+        }
+    )
+}

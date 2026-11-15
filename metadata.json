@@ -1,0 +1,6 @@
+{
+  "name": "Beam",
+  "description": "Futuristic all-in-one default messaging application for SMS, MMS, RCS, Email, Discord, and Facebook Messenger with group threads, attachments, and scheduled beams.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,272 @@
+package com.example.ui.viewmodel
+
+import android.content.Intent
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.dispatch.BeamPermissionStatus
+import com.example.data.local.IntegrationConfigEntity
+import com.example.data.repository.BeamRepository
+import com.example.model.CarrierRcsDiagnostics
+import com.example.model.ChannelType
+import com.example.model.EmailBridgeConfig
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class NexusUiState(
+    val configs: Map<String, IntegrationConfigEntity> = emptyMap(),
+    val carrierDiagnostics: CarrierRcsDiagnostics = CarrierRcsDiagnostics(
+        hasTelephony = false,
+        isDefaultSmsApp = false,
+        defaultSmsPackage = null,
+        carrierName = "Unavailable",
+        rcsCarrierSupported = false,
+        isGoogleMessagesInstalled = false,
+        isDiscordAppInstalled = false,
+        isMessengerAppInstalled = false
+    ),
+    val permissionStatus: BeamPermissionStatus = BeamPermissionStatus(
+        notificationsGranted = false,
+        sendSmsGranted = false,
+        readSmsGranted = false,
+        receiveSmsGranted = false,
+        receiveMmsGranted = false,
+        readPhoneStateGranted = false,
+        isDefaultSmsApp = false
+    ),
+    val soundEffectsEnabled: Boolean = true,
+    val routeRcsViaGoogleMessages: Boolean = false,
+    val isVerifyingEmail: Boolean = false,
+    val isVerifyingDiscord: Boolean = false,
+    val isVerifyingMessenger: Boolean = false,
+    val statusBanner: String? = null
+)
+
+class NexusViewModel(
+    private val repository: BeamRepository
+) : ViewModel() {
+
+    private val _diagnostics = MutableStateFlow(repository.getCarrierRcsDiagnostics())
+    private val _permissions = MutableStateFlow(repository.getPermissionStatus())
+    private val _verifyingEmail = MutableStateFlow(false)
+    private val _verifyingDiscord = MutableStateFlow(false)
+    private val _verifyingMessenger = MutableStateFlow(false)
+    private val _statusBanner = MutableStateFlow<String?>(null)
+
+    private val prefFlags = combine(
+        repository.soundEffectsEnabled,
+        repository.routeRcsViaGoogleMessages
+    ) { soundOn, rcsGoogle ->
+        soundOn to rcsGoogle
+    }
+
+    private val busyFlags = combine(
+        _verifyingEmail,
+        _verifyingDiscord,
+        _verifyingMessenger,
+        _statusBanner
+    ) { values ->
+        QuadBusy(
+            email = values[0] as Boolean,
+            discord = values[1] as Boolean,
+            messenger = values[2] as Boolean,
+            banner = values[3] as String?
+        )
+    }
+
+    private data class QuadBusy(
+        val email: Boolean,
+        val discord: Boolean,
+        val messenger: Boolean,
+        val banner: String?
+    )
+
+    val uiState: StateFlow<NexusUiState> = combine(
+        repository.observeIntegrationConfigs(),
+        prefFlags,
+        _diagnostics,
+        _permissions,
+        busyFlags
+    ) { configs, prefs, diag, perm, busy ->
+        NexusUiState(
+            configs = configs.associateBy { it.channelKey },
+            carrierDiagnostics = diag,
+            permissionStatus = perm,
+            soundEffectsEnabled = prefs.first,
+            routeRcsViaGoogleMessages = prefs.second,
+            isVerifyingEmail = busy.email,
+            isVerifyingDiscord = busy.discord,
+            isVerifyingMessenger = busy.messenger,
+            statusBanner = busy.banner
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = NexusUiState(
+            carrierDiagnostics = repository.getCarrierRcsDiagnostics(),
+            permissionStatus = repository.getPermissionStatus()
+        )
+    )
+
+    fun refreshDiagnostics() {
+        _diagnostics.value = repository.getCarrierRcsDiagnostics()
+        _permissions.value = repository.getPermissionStatus()
+    }
+
+    fun buildDefaultSmsIntent(): Intent = repository.buildDefaultSmsIntent()
+
+    fun setRouteRcsViaGoogleMessages(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setRouteRcsViaGoogleMessages(enabled)
+            _statusBanner.value = if (enabled) {
+                "RCS payloads routed via Google Messages when installed"
+            } else {
+                "RCS payloads transmitted via Beam carrier engine"
+            }
+        }
+    }
+
+    fun syncDeviceSms() {
+        viewModelScope.launch {
+            repository.syncDeviceSmsInbox().fold(
+                onSuccess = { count ->
+                    _statusBanner.value = if (count > 0) {
+                        "Imported $count SMS message(s) from device inbox"
+                    } else {
+                        "Device SMS inbox already synced"
+                    }
+                },
+                onFailure = { err ->
+                    _statusBanner.value = err.message ?: "SMS sync failed"
+                }
+            )
+        }
+    }
+
+    fun openGoogleMessages() {
+        repository.openGoogleMessages().onFailure { err ->
+            repository.playErrorSound()
+            _statusBanner.value = err.message ?: "Google Messages is not installed"
+        }
+    }
+
+    fun openDefaultAppsSettings() {
+        repository.openDefaultAppsSettings().onFailure {
+            repository.playErrorSound()
+            _statusBanner.value = "Could not open Android Default Apps settings"
+        }
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setSoundEffectsEnabled(enabled)
+            if (enabled) repository.playSendSound()
+        }
+    }
+
+    fun testSound(kind: String) {
+        when (kind) {
+            "send" -> repository.playSendSound()
+            "receive" -> repository.playReceiveSound()
+            "error" -> repository.playErrorSound()
+        }
+    }
+
+    fun clearBanner() {
+        _statusBanner.value = null
+    }
+
+    fun saveAndVerifyEmail(config: EmailBridgeConfig) {
+        viewModelScope.launch {
+            _verifyingEmail.value = true
+            val res = repository.saveAndVerifyEmailConfig(config)
+            _verifyingEmail.value = false
+            res.fold(
+                onSuccess = { _statusBanner.value = it },
+                onFailure = { _statusBanner.value = it.message ?: "Email verification failed" }
+            )
+        }
+    }
+
+    fun syncEmailInbox() {
+        viewModelScope.launch {
+            _verifyingEmail.value = true
+            val res = repository.syncEmailInbox()
+            _verifyingEmail.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _statusBanner.value = if (count > 0) {
+                        "Synced $count email(s) from IMAP inbox"
+                    } else {
+                        "Email inbox is up to date"
+                    }
+                },
+                onFailure = { err ->
+                    _statusBanner.value = err.message ?: "IMAP sync failed"
+                }
+            )
+        }
+    }
+
+    fun saveAndVerifyDiscord(webhookUrl: String, botToken: String, channelId: String) {
+        viewModelScope.launch {
+            _verifyingDiscord.value = true
+            val res = repository.saveAndVerifyDiscordConfig(webhookUrl, botToken, channelId)
+            _verifyingDiscord.value = false
+            res.fold(
+                onSuccess = { _statusBanner.value = it },
+                onFailure = { _statusBanner.value = it.message ?: "Discord verification failed" }
+            )
+        }
+    }
+
+    fun saveAndVerifyMessenger(pageToken: String, defaultPsid: String, meHandle: String) {
+        viewModelScope.launch {
+            _verifyingMessenger.value = true
+            val res = repository.saveAndVerifyMessengerConfig(pageToken, defaultPsid, meHandle)
+            _verifyingMessenger.value = false
+            res.fold(
+                onSuccess = { _statusBanner.value = it },
+                onFailure = { _statusBanner.value = it.message ?: "Messenger setup failed" }
+            )
+        }
+    }
+
+    fun syncMessengerInbox() {
+        viewModelScope.launch {
+            _verifyingMessenger.value = true
+            val res = repository.syncMessengerInbox()
+            _verifyingMessenger.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _statusBanner.value = if (count > 0) {
+                        "Synced $count Messenger message(s)"
+                    } else {
+                        "Messenger inbox up to date"
+                    }
+                },
+                onFailure = { err ->
+                    _statusBanner.value = err.message ?: "Messenger sync failed"
+                }
+            )
+        }
+    }
+
+    fun disconnect(channelType: ChannelType) {
+        viewModelScope.launch {
+            repository.disconnectIntegration(channelType)
+            _statusBanner.value = "${channelType.displayName} bridge disconnected"
+        }
+    }
+
+    class Factory(private val repository: BeamRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return NexusViewModel(repository) as T
+        }
+    }
+}

@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Beam</string>
+    <string name="nav_inbox">Inbox</string>
+    <string name="nav_scheduled">Scheduled</string>
+    <string name="nav_nexus">Nexus</string>
+    <string name="beam_wordmark">BEAM</string>
+    <string name="beam_subtitle">OMNI-PROTOCOL MESSAGING CORE</string>
+    <string name="action_new_beam">New Beam</string>
+    <string name="action_send">Transmit</string>
+    <string name="action_schedule">Schedule</string>
+    <string name="action_attach">Attach</string>
+    <string name="action_pick_media">Photo or Video</string>
+    <string name="action_pick_file">Document or File</string>
+    <string name="action_pick_contact">Pick Contact</string>
+    <string name="empty_inbox_title">Signal Grid Online</string>
+    <string name="empty_inbox_body">Set Beam as your default SMS/MMS service or link Email, Discord, and Messenger in Nexus to unify all communications.</string>
+    <string name="empty_scheduled_title">No Armed Beams</string>
+    <string name="empty_scheduled_body">Queue a timed transmission from any thread to transmit automatically across SMS, MMS, RCS, Email, Discord, or Messenger.</string>
+</resources>
