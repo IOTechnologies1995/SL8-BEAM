@@ -22,12 +22,19 @@ import com.example.data.remote.DiscordBridgeService
 import com.example.data.remote.EmailBridgeService
 import com.example.data.remote.MessengerBridgeService
 import com.example.model.AttachmentItem
+import com.example.model.BeamAccentPreset
+import com.example.model.BeamCustomizationConfig
+import com.example.model.BeamNotificationStyle
+import com.example.model.BeamShapeStyle
+import com.example.model.BeamToneStyle
+import com.example.model.BeamUiDensity
 import com.example.model.CarrierRcsDiagnostics
 import com.example.model.ChannelType
 import com.example.model.EmailBridgeConfig
 import com.example.model.MessageDeliveryStatus
 import com.example.model.RecipientInfo
 import com.example.model.ScheduledBeamStatus
+import com.example.worker.BeamNotificationHelper
 import com.example.worker.ScheduledBeamWorker
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -60,6 +67,7 @@ class BeamRepository(
     val onboardingDismissed: Flow<Boolean> = preferences.onboardingDismissed
     val soundEffectsEnabled: Flow<Boolean> = preferences.soundEffectsEnabled
     val routeRcsViaGoogleMessages: Flow<Boolean> = preferences.routeRcsViaGoogleMessages
+    val customizationConfig: Flow<BeamCustomizationConfig> = preferences.customizationConfig
 
     suspend fun setOnboardingDismissed(dismissed: Boolean) =
         preferences.setOnboardingDismissed(dismissed)
@@ -71,6 +79,35 @@ class BeamRepository(
 
     suspend fun setRouteRcsViaGoogleMessages(enabled: Boolean) =
         preferences.setRouteRcsViaGoogleMessages(enabled)
+
+    suspend fun setAccentPreset(preset: BeamAccentPreset) {
+        BeamNotificationHelper.accentArgb = preset.primaryHex.toInt()
+        preferences.setAccentPreset(preset)
+    }
+
+    suspend fun setShapeStyle(style: BeamShapeStyle) = preferences.setShapeStyle(style)
+
+    suspend fun setUiDensity(density: BeamUiDensity) = preferences.setUiDensity(density)
+
+    suspend fun setShowHudGrid(show: Boolean) = preferences.setShowHudGrid(show)
+
+    suspend fun setToneStyle(style: BeamToneStyle) {
+        soundPlayer.toneStyle = style
+        soundPlayer.isEnabled = style != BeamToneStyle.SILENT
+        preferences.setToneStyle(style)
+    }
+
+    suspend fun setNotificationStyle(style: BeamNotificationStyle) {
+        BeamNotificationHelper.activeNotificationStyle = style
+        preferences.setNotificationStyle(style)
+    }
+
+    suspend fun setNotificationVibrate(enabled: Boolean) {
+        BeamNotificationHelper.vibrateEnabled = enabled
+        preferences.setNotificationVibrate(enabled)
+    }
+
+    fun triggerTestNotification(): Boolean = BeamNotificationHelper.showTestNotification(appContext)
 
     fun playSendSound() = soundPlayer.playSendSound()
     fun playReceiveSound() = soundPlayer.playReceiveSound()
@@ -226,6 +263,12 @@ class BeamRepository(
             trimmedBody.ifBlank { "${attachments.size} attachment${if (attachments.size > 1) "s" else ""}" }
         }
 
+        val carrierRecipients = conversation.recipients.ifEmpty {
+            conversation.externalTargetId.trim().takeIf { it.isNotBlank() }?.let {
+                listOf(RecipientInfo(it, it))
+            }.orEmpty()
+        }
+
         val result: Result<DispatchOutcome> = when (effectiveChannel) {
             ChannelType.SMS -> {
                 val pendingMsg = MessageEntity(
@@ -244,15 +287,16 @@ class BeamRepository(
                 val directRes = DirectSmsDispatcher.sendDirectSms(
                     context = appContext,
                     messageId = messageId,
-                    recipients = conversation.recipients,
+                    recipients = carrierRecipients,
                     body = trimmedBody
                 )
                 if (directRes.isSuccess) {
                     conversationDao.updateLastMessage(conversation.id, preview, now)
                     Result.success(DispatchOutcome(directRes.getOrThrow(), pendingMsg))
                 } else {
-                    messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED)
-                    Result.failure(directRes.exceptionOrNull() ?: IllegalStateException("SMS dispatch failed"))
+                    val reason = directRes.exceptionOrNull()?.message ?: "SMS dispatch failed"
+                    messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, reason)
+                    Result.failure(directRes.exceptionOrNull() ?: IllegalStateException(reason))
                 }
             }
 
@@ -274,33 +318,35 @@ class BeamRepository(
                     context = appContext,
                     messageId = messageId,
                     channelType = ChannelType.MMS,
-                    recipients = conversation.recipients,
+                    recipients = carrierRecipients,
                     body = trimmedBody,
                     attachments = attachments
                 )
                 if (mmsRes.isSuccess) {
                     val statusMsg = mmsRes.getOrThrow()
-                    val finalStatus = if (statusMsg.contains("directly", ignoreCase = true)) {
+                    val isDirectSms = statusMsg.startsWith("Transmitted", ignoreCase = true)
+                    val finalStatus = if (isDirectSms) {
                         MessageDeliveryStatus.SENDING
                     } else {
-                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.HANDED_TO_SYSTEM)
+                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.HANDED_TO_SYSTEM, "")
                         MessageDeliveryStatus.HANDED_TO_SYSTEM
                     }
                     conversationDao.updateLastMessage(conversation.id, preview, now)
                     Result.success(DispatchOutcome(statusMsg, pendingMsg.copy(status = finalStatus)))
                 } else {
-                    messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED)
-                    Result.failure(mmsRes.exceptionOrNull() ?: IllegalStateException("MMS dispatch failed"))
+                    val reason = mmsRes.exceptionOrNull()?.message ?: "MMS dispatch failed"
+                    messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, reason)
+                    Result.failure(mmsRes.exceptionOrNull() ?: IllegalStateException(reason))
                 }
             }
 
             ChannelType.RCS -> {
                 val routeViaGoogle = preferences.routeRcsViaGoogleMessages.first()
-                if (routeViaGoogle) {
+                if (routeViaGoogle || attachments.isNotEmpty()) {
                     SystemDispatchHelper.dispatchSystemMessaging(
                         context = appContext,
                         channelType = ChannelType.RCS,
-                        recipients = conversation.recipients,
+                        recipients = carrierRecipients,
                         body = trimmedBody,
                         attachments = attachments,
                         preferGoogleMessages = true
@@ -328,33 +374,30 @@ class BeamRepository(
                         isFromMe = true,
                         body = trimmedBody,
                         channelType = ChannelType.RCS,
-                        attachmentsJson = BeamJson.encodeAttachments(attachments),
+                        attachmentsJson = "[]",
                         timestamp = now,
                         status = MessageDeliveryStatus.SENDING
                     )
                     messageDao.insertMessage(pendingMsg)
 
-                    val rcsRes = DirectSmsDispatcher.sendDirectMmsOrFallback(
+                    val rcsRes = DirectSmsDispatcher.sendDirectSms(
                         context = appContext,
                         messageId = messageId,
-                        channelType = ChannelType.RCS,
-                        recipients = conversation.recipients,
-                        body = trimmedBody,
-                        attachments = attachments
+                        recipients = carrierRecipients,
+                        body = trimmedBody
                     )
                     if (rcsRes.isSuccess) {
-                        val statusMsg = rcsRes.getOrThrow()
-                        val finalStatus = if (statusMsg.contains("directly", ignoreCase = true)) {
-                            MessageDeliveryStatus.SENDING
-                        } else {
-                            messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.HANDED_TO_SYSTEM)
-                            MessageDeliveryStatus.HANDED_TO_SYSTEM
-                        }
                         conversationDao.updateLastMessage(conversation.id, preview, now)
-                        Result.success(DispatchOutcome(statusMsg, pendingMsg.copy(status = finalStatus)))
+                        Result.success(
+                            DispatchOutcome(
+                                "Transmitted via Carrier SMS (RCS fallback)",
+                                pendingMsg
+                            )
+                        )
                     } else {
-                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED)
-                        Result.failure(rcsRes.exceptionOrNull() ?: IllegalStateException("RCS dispatch failed"))
+                        val reason = rcsRes.exceptionOrNull()?.message ?: "RCS carrier dispatch failed"
+                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, reason)
+                        Result.failure(rcsRes.exceptionOrNull() ?: IllegalStateException(reason))
                     }
                 }
             }

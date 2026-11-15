@@ -7,21 +7,17 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import com.example.model.AttachmentItem
 import com.example.model.ChannelType
 import com.example.model.RecipientInfo
 import com.example.receiver.SmsStatusReceiver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 data class DeviceSmsRecord(
@@ -145,41 +141,6 @@ object DirectSmsDispatcher {
                 normalizeDestinationAddress(rec.address).takeIf { it.isNotBlank() }
             }.distinct()
             require(cleanNumbers.isNotEmpty()) { "Add at least one recipient phone number." }
-
-            val canSendDirectMms = PermissionHelper.isDefaultSmsApp(context) &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) ==
-                PackageManager.PERMISSION_GRANTED &&
-                context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
-
-            if (canSendDirectMms && attachments.isNotEmpty()) {
-                val pduAttempt = runCatching {
-                    val pduFile = buildMinimalMmsPduFile(context, messageId, cleanNumbers, body, attachments)
-                    val pduUri = FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.fileprovider",
-                        pduFile
-                    )
-                    val sentIntent = buildStatusPendingIntent(
-                        context = context,
-                        action = SmsStatusReceiver.ACTION_SMS_SENT,
-                        messageId = messageId,
-                        address = cleanNumbers.first(),
-                        body = body,
-                        retryCount = 1 // Do not auto-retry raw MMS PDU as SMS
-                    )
-                    getSmsManager(context).sendMultimediaMessage(
-                        context,
-                        pduUri,
-                        null,
-                        null,
-                        sentIntent
-                    )
-                    "Transmitted ${channelType.protocolTag} payload directly via carrier MMS"
-                }
-                if (pduAttempt.isSuccess) {
-                    return@runCatching pduAttempt.getOrThrow()
-                }
-            }
 
             SystemDispatchHelper.dispatchSystemMessaging(
                 context = context,
@@ -318,18 +279,23 @@ object DirectSmsDispatcher {
     @SuppressLint("MissingPermission")
     private fun resolveActiveSmsSubscriptionId(context: Context): Int {
         val defaultSmsSub = SubscriptionManager.getDefaultSmsSubscriptionId()
-        if (defaultSmsSub != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-            return defaultSmsSub
-        }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
             PackageManager.PERMISSION_GRANTED
         ) {
             val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-            val firstActive = runCatching { subMgr?.activeSubscriptionInfoList?.firstOrNull()?.subscriptionId }
-                .getOrNull()
+            val activeSubs = runCatching { subMgr?.activeSubscriptionInfoList }.getOrNull().orEmpty()
+            if (defaultSmsSub != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                activeSubs.any { it.subscriptionId == defaultSmsSub }
+            ) {
+                return defaultSmsSub
+            }
+            val firstActive = activeSubs.firstOrNull()?.subscriptionId
             if (firstActive != null && firstActive != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
                 return firstActive
             }
+        }
+        if (defaultSmsSub != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            return defaultSmsSub
         }
         return SubscriptionManager.INVALID_SUBSCRIPTION_ID
     }
@@ -356,65 +322,5 @@ object DirectSmsDispatcher {
         }
         val reqCode = requestCodeCounter.incrementAndGet()
         return PendingIntent.getBroadcast(context, reqCode, intent, flags)
-    }
-
-    private fun buildMinimalMmsPduFile(
-        context: Context,
-        messageId: String,
-        recipients: List<String>,
-        body: String,
-        attachments: List<AttachmentItem>
-    ): File {
-        val out = ByteArrayOutputStream()
-        out.write(0x8C); out.write(0x80)
-        out.write(0x98); out.write(messageId.take(24).toByteArray(Charsets.US_ASCII)); out.write(0x00)
-        out.write(0x8D); out.write(0x92)
-        out.write(0x89); out.write(0x01); out.write(0x81)
-        recipients.forEach { addr ->
-            out.write(0x97)
-            out.write("$addr/TYPE=PLMN".toByteArray(Charsets.US_ASCII))
-            out.write(0x00)
-        }
-        out.write(0x84); out.write(0xA3)
-
-        val parts = mutableListOf<Pair<String, ByteArray>>()
-        if (body.isNotBlank()) {
-            parts.add("text/plain" to body.toByteArray(Charsets.UTF_8))
-        }
-        attachments.forEach { item ->
-            val bytes = runCatching {
-                context.contentResolver.openInputStream(Uri.parse(item.uriString))?.use { it.readBytes() }
-            }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty()) {
-                parts.add(item.mimeType.ifBlank { "application/octet-stream" } to bytes)
-            }
-        }
-        writeUintVar(out, parts.size)
-        parts.forEach { (mime, data) ->
-            val mimeBytes = (mime + "\u0000").toByteArray(Charsets.US_ASCII)
-            writeUintVar(out, mimeBytes.size)
-            writeUintVar(out, data.size)
-            out.write(mimeBytes)
-            out.write(data)
-        }
-
-        val dir = File(context.cacheDir, "mms_pdu").apply { mkdirs() }
-        return File(dir, "beam_${messageId}.pdu").apply {
-            writeBytes(out.toByteArray())
-        }
-    }
-
-    private fun writeUintVar(out: ByteArrayOutputStream, value: Int) {
-        var v = value
-        val bytes = mutableListOf<Int>()
-        bytes.add(v and 0x7F)
-        v = v ushr 7
-        while (v > 0) {
-            bytes.add((v and 0x7F) or 0x80)
-            v = v ushr 7
-        }
-        for (i in bytes.lastIndex downTo 0) {
-            out.write(bytes[i])
-        }
     }
 }

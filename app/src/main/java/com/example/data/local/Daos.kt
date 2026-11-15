@@ -66,8 +66,12 @@ interface MessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessages(messages: List<MessageEntity>)
 
-    @Query("UPDATE messages SET status = :status WHERE id = :messageId")
-    suspend fun updateMessageStatus(messageId: String, status: MessageDeliveryStatus)
+    @Query("UPDATE messages SET status = :status, statusDetail = :statusDetail WHERE id = :messageId")
+    suspend fun updateMessageStatus(
+        messageId: String,
+        status: MessageDeliveryStatus,
+        statusDetail: String = ""
+    )
 
     @Query("DELETE FROM messages WHERE id = :messageId")
     suspend fun deleteMessage(messageId: String)

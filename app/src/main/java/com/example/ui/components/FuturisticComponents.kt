@@ -75,11 +75,11 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AttachmentItem
 import com.example.model.ChannelType
 import com.example.ui.theme.CoolGrey
-import com.example.ui.theme.CyanDeepContainer
 import com.example.ui.theme.CyanLaser
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.GridCarbon
 import com.example.ui.theme.GunmetalCard
+import com.example.ui.theme.LocalBeamCustomization
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ProtocolDiscordColor
 import com.example.ui.theme.ProtocolEmailColor
@@ -92,6 +92,7 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.SteelHairline
 import com.example.ui.theme.TitaniumWhite
 import com.example.ui.theme.VoidBlack
+import com.example.ui.theme.cardShape
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -102,6 +103,10 @@ fun BeamHudBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val custom = LocalBeamCustomization.current
+    val primaryGlow = MaterialTheme.colorScheme.primary
+    val secondaryGlow = MaterialTheme.colorScheme.onPrimaryContainer
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -111,48 +116,48 @@ fun BeamHudBackground(
                 )
             )
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 44.dp.toPx()
-            var x = 0f
-            while (x < size.width) {
-                drawLine(
-                    color = GridCarbon.copy(alpha = 0.52f),
-                    start = Offset(x, 0f),
-                    end = Offset(x, size.height),
-                    strokeWidth = 0.8f
+        if (custom.showHudGrid) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val step = 44.dp.toPx()
+                var x = 0f
+                while (x < size.width) {
+                    drawLine(
+                        color = GridCarbon.copy(alpha = 0.52f),
+                        start = Offset(x, 0f),
+                        end = Offset(x, size.height),
+                        strokeWidth = 0.8f
+                    )
+                    x += step
+                }
+                var y = 0f
+                while (y < size.height) {
+                    drawLine(
+                        color = GridCarbon.copy(alpha = 0.42f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 0.8f
+                    )
+                    y += step
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(primaryGlow.copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(size.width * 0.9f, size.height * 0.06f),
+                        radius = size.maxDimension * 0.45f
+                    ),
+                    radius = size.maxDimension * 0.45f,
+                    center = Offset(size.width * 0.9f, size.height * 0.06f)
                 )
-                x += step
-            }
-            var y = 0f
-            while (y < size.height) {
-                drawLine(
-                    color = GridCarbon.copy(alpha = 0.42f),
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 0.8f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(secondaryGlow.copy(alpha = 0.07f), Color.Transparent),
+                        center = Offset(size.width * 0.1f, size.height * 0.92f),
+                        radius = size.maxDimension * 0.40f
+                    ),
+                    radius = size.maxDimension * 0.40f,
+                    center = Offset(size.width * 0.1f, size.height * 0.92f)
                 )
-                y += step
             }
-            // Top-right cyan laser halo
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(CyanPulse.copy(alpha = 0.14f), Color.Transparent),
-                    center = Offset(size.width * 0.9f, size.height * 0.06f),
-                    radius = size.maxDimension * 0.45f
-                ),
-                radius = size.maxDimension * 0.45f,
-                center = Offset(size.width * 0.9f, size.height * 0.06f)
-            )
-            // Bottom-left deep cyan wash
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(CyanLaser.copy(alpha = 0.07f), Color.Transparent),
-                    center = Offset(size.width * 0.1f, size.height * 0.92f),
-                    radius = size.maxDimension * 0.40f
-                ),
-                radius = size.maxDimension * 0.40f,
-                center = Offset(size.width * 0.1f, size.height * 0.92f)
-            )
         }
         content()
     }
@@ -162,7 +167,7 @@ fun BeamHudBackground(
 fun BeamSignalOrb(
     modifier: Modifier = Modifier,
     size: Dp = 10.dp,
-    color: Color = CyanPulse,
+    color: Color = MaterialTheme.colorScheme.primary,
     animate: Boolean = true
 ) {
     val alpha = if (animate) {
@@ -190,18 +195,20 @@ fun BeamSignalOrb(
 @Composable
 fun CyberSurfaceCard(
     modifier: Modifier = Modifier,
-    shape: Shape = CutCornerShape(topStart = 10.dp, bottomEnd = 10.dp),
+    shape: Shape? = null,
     containerColor: Color = GunmetalCard,
     borderColor: Color = SteelHairline,
-    bracketColor: Color = CyanPulse,
+    bracketColor: Color = MaterialTheme.colorScheme.primary,
     showBrackets: Boolean = true,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val custom = LocalBeamCustomization.current
+    val resolvedShape = shape ?: custom.shapeStyle.cardShape(10.dp)
     val cardModifier = modifier
-        .clip(shape)
+        .clip(resolvedShape)
         .background(containerColor)
-        .border(BorderStroke(1.dp, borderColor), shape)
+        .border(BorderStroke(1.dp, borderColor), resolvedShape)
         .then(
             if (showBrackets) {
                 Modifier.drawBehind {
@@ -501,10 +508,10 @@ fun beamFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = TitaniumWhite,
     focusedContainerColor = ObsidianSurface,
     unfocusedContainerColor = ObsidianSurface,
-    focusedBorderColor = CyanPulse,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
     unfocusedBorderColor = SteelHairline,
-    cursorColor = CyanPulse,
-    focusedLabelColor = CyanPulse,
+    cursorColor = MaterialTheme.colorScheme.primary,
+    focusedLabelColor = MaterialTheme.colorScheme.primary,
     unfocusedLabelColor = CoolGrey,
     focusedPlaceholderColor = CoolGrey,
     unfocusedPlaceholderColor = CoolGrey

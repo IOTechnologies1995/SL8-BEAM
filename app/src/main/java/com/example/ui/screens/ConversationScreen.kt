@@ -75,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.MessageEntity
+import com.example.model.BeamShapeStyle
+import com.example.model.BeamUiDensity
 import com.example.model.ChannelType
 import com.example.model.MessageDeliveryStatus
 import com.example.model.RecipientInfo
@@ -88,11 +90,9 @@ import com.example.ui.components.beamFieldColors
 import com.example.ui.components.formatMessageTime
 import com.example.ui.components.iconVector
 import com.example.ui.theme.CoolGrey
-import com.example.ui.theme.CyanDeepContainer
-import com.example.ui.theme.CyanLaser
-import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.GunmetalCard
+import com.example.ui.theme.LocalBeamCustomization
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SlateSurface
@@ -101,6 +101,8 @@ import com.example.ui.theme.TealSignal
 import com.example.ui.theme.TitaniumWhite
 import com.example.ui.theme.VoidBlack
 import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.cardShape
+import com.example.ui.theme.chipShape
 import com.example.ui.viewmodel.ChatViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -116,6 +118,10 @@ fun ConversationScreen(
     }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val custom = LocalBeamCustomization.current
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
+    val chipShape = custom.shapeStyle.chipShape(5.dp)
     val conv = uiState.conversation
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
@@ -183,7 +189,7 @@ fun ConversationScreen(
                                     Icon(
                                         Icons.AutoMirrored.Filled.ArrowBack,
                                         contentDescription = "Back to Inbox",
-                                        tint = CyanPulse
+                                        tint = accentPrimary
                                     )
                                 }
                             }
@@ -221,13 +227,13 @@ fun ConversationScreen(
                                                 Icon(
                                                     Icons.Filled.Bolt,
                                                     contentDescription = null,
-                                                    tint = CyanLaser,
+                                                    tint = accentSoft,
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
                                                     text = "RCS CAPABLE",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = CyanLaser
+                                                    color = accentSoft
                                                 )
                                             }
                                         }
@@ -243,7 +249,7 @@ fun ConversationScreen(
                                     Icon(
                                         Icons.Filled.Sync,
                                         contentDescription = "Sync incoming messages",
-                                        tint = CyanPulse
+                                        tint = accentPrimary
                                     )
                                 }
                                 IconButton(
@@ -274,7 +280,7 @@ fun ConversationScreen(
                                         selected = selected,
                                         onClick = { viewModel.switchChannel(channel) },
                                         modifier = Modifier.testTag("switch_channel_${channel.name.lowercase()}"),
-                                        shape = CutCornerShape(4.dp),
+                                        shape = chipShape,
                                         label = {
                                             Text(channel.protocolTag, style = MaterialTheme.typography.labelSmall)
                                         },
@@ -320,6 +326,11 @@ fun ConversationScreen(
                 }
 
                 // Messages Feed
+                val feedSpacing = when (custom.uiDensity) {
+                    BeamUiDensity.COMPACT -> 6.dp
+                    BeamUiDensity.STANDARD -> 10.dp
+                    BeamUiDensity.SPACIOUS -> 14.dp
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -327,7 +338,7 @@ fun ConversationScreen(
                         .fillMaxWidth()
                         .testTag("message_list"),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(feedSpacing)
                 ) {
                     if (uiState.messages.isEmpty()) {
                         item {
@@ -393,7 +404,7 @@ fun ConversationScreen(
                                 Icon(
                                     Icons.Filled.AttachFile,
                                     contentDescription = "Attach file or media",
-                                    tint = CyanPulse
+                                    tint = accentPrimary
                                 )
                             }
                             DropdownMenu(
@@ -403,7 +414,7 @@ fun ConversationScreen(
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Photo / Video (Photo Picker)", color = PureWhite) },
-                                    leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = CyanPulse) },
+                                    leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = accentPrimary) },
                                     onClick = {
                                         showAttachMenu = false
                                         mediaPicker.launch(
@@ -429,7 +440,7 @@ fun ConversationScreen(
                             Icon(
                                 Icons.Filled.Schedule,
                                 contentDescription = "Schedule beam",
-                                tint = CyanLaser
+                                tint = accentSoft
                             )
                         }
 
@@ -440,7 +451,7 @@ fun ConversationScreen(
                                 Text("Transmit via ${conv?.channelType?.protocolTag ?: "BEAM"}...")
                             },
                             maxLines = 4,
-                            shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
+                            shape = custom.shapeStyle.cardShape(8.dp),
                             colors = beamFieldColors(),
                             modifier = Modifier
                                 .weight(1f)
@@ -453,9 +464,9 @@ fun ConversationScreen(
                             modifier = Modifier
                                 .height(52.dp)
                                 .testTag("send_beam_button"),
-                            shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
+                            shape = custom.shapeStyle.cardShape(8.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = CyanPulse,
+                                containerColor = accentPrimary,
                                 contentColor = VoidBlack,
                                 disabledContainerColor = SlateSurface,
                                 disabledContentColor = CoolGrey
@@ -510,18 +521,37 @@ private fun MessageBubbleRow(
     onAttachmentClick: (com.example.model.AttachmentItem) -> Unit,
     onRetryClick: () -> Unit
 ) {
+    val custom = LocalBeamCustomization.current
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
+    val accentContainer = MaterialTheme.colorScheme.primaryContainer
     val isMe = message.isFromMe
     val accent = message.channelType.accentColor()
-    val shape = if (isMe) {
-        CutCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 2.dp, bottomEnd = 10.dp)
-    } else {
-        CutCornerShape(topStart = 2.dp, topEnd = 10.dp, bottomEnd = 10.dp, bottomStart = 10.dp)
+    val shape = when (custom.shapeStyle) {
+        BeamShapeStyle.SHARP_CUT -> if (isMe) {
+            CutCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 2.dp, bottomEnd = 10.dp)
+        } else {
+            CutCornerShape(topStart = 2.dp, topEnd = 10.dp, bottomEnd = 10.dp, bottomStart = 10.dp)
+        }
+        BeamShapeStyle.ROUNDED_ORBIT -> custom.shapeStyle.cardShape(12.dp)
+        BeamShapeStyle.BRUTAL_SQUARE -> custom.shapeStyle.cardShape(2.dp)
     }
 
-    val containerColor = if (isMe) CyanDeepContainer else GunmetalCard
+    val bubblePadV = when (custom.uiDensity) {
+        BeamUiDensity.COMPACT -> 7.dp
+        BeamUiDensity.STANDARD -> 9.dp
+        BeamUiDensity.SPACIOUS -> 12.dp
+    }
+    val bubblePadH = when (custom.uiDensity) {
+        BeamUiDensity.COMPACT -> 10.dp
+        BeamUiDensity.STANDARD -> 12.dp
+        BeamUiDensity.SPACIOUS -> 15.dp
+    }
+
+    val containerColor = if (isMe) accentContainer else GunmetalCard
     val borderColor = when {
         message.status == MessageDeliveryStatus.FAILED -> ErrorCrimson.copy(alpha = 0.8f)
-        isMe -> CyanPulse.copy(alpha = 0.65f)
+        isMe -> accentPrimary.copy(alpha = 0.65f)
         else -> SteelHairline
     }
 
@@ -535,7 +565,7 @@ private fun MessageBubbleRow(
                 .clip(shape)
                 .background(containerColor)
                 .border(BorderStroke(1.dp, borderColor), shape)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = bubblePadH, vertical = bubblePadV),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (!isMe) {
@@ -551,7 +581,7 @@ private fun MessageBubbleRow(
                 Text(
                     text = "SUBJ: ${message.subject}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CyanLaser
+                    color = accentSoft
                 )
             }
 
@@ -592,7 +622,7 @@ private fun MessageBubbleRow(
                         MessageDeliveryStatus.DELIVERED -> TealSignal
                         MessageDeliveryStatus.FAILED -> ErrorCrimson
                         MessageDeliveryStatus.SENDING -> WarningAmber
-                        else -> CyanLaser
+                        else -> accentSoft
                     }
                     Text(
                         text = "• ${message.status.label}",
@@ -603,17 +633,27 @@ private fun MessageBubbleRow(
                         TextButton(
                             onClick = onRetryClick,
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
+                            modifier = Modifier
+                                .height(26.dp)
+                                .testTag("retry_message_button")
                         ) {
                             Text(
                                 text = "RETRY",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CyanPulse,
+                                color = accentPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
+            }
+
+            if (message.status == MessageDeliveryStatus.FAILED && message.statusDetail.isNotBlank()) {
+                Text(
+                    text = message.statusDetail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ErrorCrimson.copy(alpha = 0.92f)
+                )
             }
         }
     }
@@ -627,6 +667,8 @@ private fun GroupRecipientsDialog(
     onDismiss: () -> Unit,
     onSave: (List<RecipientInfo>) -> Unit
 ) {
+    val custom = LocalBeamCustomization.current
+    val accentPrimary = MaterialTheme.colorScheme.primary
     val editable = remember(currentRecipients) {
         mutableStateListOf<RecipientInfo>().apply { addAll(currentRecipients) }
     }
@@ -645,7 +687,7 @@ private fun GroupRecipientsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = GunmetalCard,
-        shape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp),
+        shape = custom.shapeStyle.cardShape(12.dp),
         title = { Text("GROUP NODES (${editable.size})", color = PureWhite) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -658,7 +700,7 @@ private fun GroupRecipientsDialog(
                             selected = true,
                             onClick = { editable.remove(rec) },
                             label = { Text("${rec.name} (${rec.address}) ✕", style = MaterialTheme.typography.labelSmall) },
-                            shape = CutCornerShape(4.dp),
+                            shape = custom.shapeStyle.chipShape(4.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = SlateSurface,
                                 selectedLabelColor = PureWhite
@@ -687,7 +729,7 @@ private fun GroupRecipientsDialog(
                             }
                         }
                     ) {
-                        Icon(Icons.Filled.PersonAdd, contentDescription = "Add node", tint = CyanPulse)
+                        Icon(Icons.Filled.PersonAdd, contentDescription = "Add node", tint = accentPrimary)
                     }
                 }
                 TextButton(
@@ -699,15 +741,15 @@ private fun GroupRecipientsDialog(
                         )
                     }
                 ) {
-                    Text("+ Import Phone Contact", color = CyanPulse)
+                    Text("+ Import Phone Contact", color = accentPrimary)
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = { onSave(editable.toList()) },
-                shape = CutCornerShape(6.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = CyanPulse, contentColor = VoidBlack)
+                shape = custom.shapeStyle.chipShape(6.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accentPrimary, contentColor = VoidBlack)
             ) {
                 Text("SAVE NODES")
             }

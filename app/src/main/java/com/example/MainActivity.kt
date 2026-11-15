@@ -10,7 +10,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.model.BeamCustomizationConfig
 import com.example.model.ChannelType
 import com.example.ui.navigation.BeamAppShell
 import com.example.ui.theme.BeamTheme
@@ -32,7 +34,9 @@ class MainActivity : ComponentActivity() {
         val app = application as BeamApplication
 
         setContent {
-            BeamTheme {
+            val customization by app.container.repository.customizationConfig
+                .collectAsStateWithLifecycle(initialValue = BeamCustomizationConfig())
+            BeamTheme(customization = customization) {
                 BeamAppShell(
                     repository = app.container.repository,
                     initialConversationId = deepLinkConversationId,

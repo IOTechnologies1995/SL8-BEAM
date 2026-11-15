@@ -7,6 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.dispatch.BeamPermissionStatus
 import com.example.data.local.IntegrationConfigEntity
 import com.example.data.repository.BeamRepository
+import com.example.model.BeamAccentPreset
+import com.example.model.BeamCustomizationConfig
+import com.example.model.BeamNotificationStyle
+import com.example.model.BeamShapeStyle
+import com.example.model.BeamToneStyle
+import com.example.model.BeamUiDensity
 import com.example.model.CarrierRcsDiagnostics
 import com.example.model.ChannelType
 import com.example.model.EmailBridgeConfig
@@ -40,6 +46,7 @@ data class NexusUiState(
     ),
     val soundEffectsEnabled: Boolean = true,
     val routeRcsViaGoogleMessages: Boolean = false,
+    val customization: BeamCustomizationConfig = BeamCustomizationConfig(),
     val isVerifyingEmail: Boolean = false,
     val isVerifyingDiscord: Boolean = false,
     val isVerifyingMessenger: Boolean = false,
@@ -59,9 +66,10 @@ class NexusViewModel(
 
     private val prefFlags = combine(
         repository.soundEffectsEnabled,
-        repository.routeRcsViaGoogleMessages
-    ) { soundOn, rcsGoogle ->
-        soundOn to rcsGoogle
+        repository.routeRcsViaGoogleMessages,
+        repository.customizationConfig
+    ) { soundOn, rcsGoogle, custom ->
+        Triple(soundOn, rcsGoogle, custom)
     }
 
     private val busyFlags = combine(
@@ -98,6 +106,7 @@ class NexusViewModel(
             permissionStatus = perm,
             soundEffectsEnabled = prefs.first,
             routeRcsViaGoogleMessages = prefs.second,
+            customization = prefs.third,
             isVerifyingEmail = busy.email,
             isVerifyingDiscord = busy.discord,
             isVerifyingMessenger = busy.messenger,
@@ -125,8 +134,56 @@ class NexusViewModel(
             _statusBanner.value = if (enabled) {
                 "RCS payloads routed via Google Messages when installed"
             } else {
-                "RCS payloads transmitted via Beam carrier engine"
+                "RCS plain text uses Carrier SMS fallback; media opens carrier chooser"
             }
+        }
+    }
+
+    fun setAccentPreset(preset: BeamAccentPreset) {
+        viewModelScope.launch { repository.setAccentPreset(preset) }
+    }
+
+    fun setShapeStyle(style: BeamShapeStyle) {
+        viewModelScope.launch { repository.setShapeStyle(style) }
+    }
+
+    fun setUiDensity(density: BeamUiDensity) {
+        viewModelScope.launch { repository.setUiDensity(density) }
+    }
+
+    fun setShowHudGrid(show: Boolean) {
+        viewModelScope.launch { repository.setShowHudGrid(show) }
+    }
+
+    fun setToneStyle(style: BeamToneStyle) {
+        viewModelScope.launch {
+            repository.setToneStyle(style)
+            if (style != BeamToneStyle.SILENT) {
+                repository.playSendSound()
+            }
+            _statusBanner.value = "Tone style: ${style.label}"
+        }
+    }
+
+    fun setNotificationStyle(style: BeamNotificationStyle) {
+        viewModelScope.launch {
+            repository.setNotificationStyle(style)
+            _statusBanner.value = "Notification style: ${style.label}"
+        }
+    }
+
+    fun setNotificationVibrate(enabled: Boolean) {
+        viewModelScope.launch { repository.setNotificationVibrate(enabled) }
+    }
+
+    fun triggerTestNotification() {
+        val posted = repository.triggerTestNotification()
+        if (posted) {
+            repository.playReceiveSound()
+            _statusBanner.value = "Test notification dispatched"
+        } else {
+            repository.playErrorSound()
+            _statusBanner.value = "Grant Notification permission under Bridges first"
         }
     }
 

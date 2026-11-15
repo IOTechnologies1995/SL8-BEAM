@@ -6,10 +6,18 @@ import com.example.data.dispatch.DirectSmsDispatcher
 import com.example.data.dispatch.PermissionHelper
 import com.example.data.local.BeamJson
 import com.example.data.local.BeamTypeConverters
+import com.example.data.local.MessageEntity
 import com.example.model.AttachmentItem
+import com.example.model.BeamAccentPreset
+import com.example.model.BeamCustomizationConfig
+import com.example.model.BeamNotificationStyle
+import com.example.model.BeamShapeStyle
+import com.example.model.BeamToneStyle
+import com.example.model.BeamUiDensity
 import com.example.model.ChannelType
 import com.example.model.EmailBridgeConfig
 import com.example.model.EmailPreset
+import com.example.model.MessageDeliveryStatus
 import com.example.model.RecipientInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -79,5 +87,50 @@ class ExampleRobolectricTest {
     assertEquals("ALERTS-US", DirectSmsDispatcher.normalizeDestinationAddress(" ALERTS-US "))
     assertEquals("ops@beam.io", DirectSmsDispatcher.normalizeDestinationAddress(" ops@beam.io "))
     assertEquals("", DirectSmsDispatcher.normalizeDestinationAddress("   "))
+  }
+
+  @Test
+  fun `customization config defaults and enum presets are valid`() {
+    val defaults = BeamCustomizationConfig()
+    assertEquals(BeamAccentPreset.ELECTRIC_CYAN, defaults.accentPreset)
+    assertEquals(BeamShapeStyle.SHARP_CUT, defaults.shapeStyle)
+    assertEquals(BeamUiDensity.STANDARD, defaults.uiDensity)
+    assertEquals(BeamToneStyle.CYBER_CHIRP, defaults.toneStyle)
+    assertEquals(BeamNotificationStyle.HUD_TACTICAL, defaults.notificationStyle)
+    assertTrue(defaults.showHudGrid)
+    assertTrue(defaults.notificationVibrate)
+    assertEquals(6, BeamAccentPreset.entries.size)
+    assertEquals(3, BeamShapeStyle.entries.size)
+    assertEquals(3, BeamUiDensity.entries.size)
+    assertEquals(5, BeamToneStyle.entries.size)
+    assertEquals(3, BeamNotificationStyle.entries.size)
+  }
+
+  @Test
+  fun `message entity statusDetail defaults empty and preserves diagnostic reason`() {
+    val msg = MessageEntity(
+      id = "msg-1",
+      conversationId = "conv-1",
+      senderName = "BEAM",
+      isFromMe = true,
+      body = "Test payload",
+      channelType = ChannelType.RCS,
+      timestamp = 1_000L,
+      status = MessageDeliveryStatus.FAILED,
+      statusDetail = "Carrier SMS error code 1"
+    )
+    assertEquals("Carrier SMS error code 1", msg.statusDetail)
+
+    val clean = MessageEntity(
+      id = "msg-2",
+      conversationId = "conv-1",
+      senderName = "BEAM",
+      isFromMe = true,
+      body = "Clean payload",
+      channelType = ChannelType.SMS,
+      timestamp = 2_000L,
+      status = MessageDeliveryStatus.SENT
+    )
+    assertEquals("", clean.statusDetail)
   }
 }

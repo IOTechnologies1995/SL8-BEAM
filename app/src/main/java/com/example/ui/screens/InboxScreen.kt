@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,6 +77,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.ConversationEntity
+import com.example.model.BeamUiDensity
 import com.example.model.ChannelType
 import com.example.model.InboxFilter
 import com.example.ui.components.BeamHudBackground
@@ -89,12 +91,10 @@ import com.example.ui.components.beamFieldColors
 import com.example.ui.components.formatRelativeTimestamp
 import com.example.ui.components.iconVector
 import com.example.ui.theme.CoolGrey
-import com.example.ui.theme.CyanDeepContainer
-import com.example.ui.theme.CyanLaser
-import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.ErrorContainerDark
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.GunmetalCard
+import com.example.ui.theme.LocalBeamCustomization
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SlateSurface
@@ -102,6 +102,8 @@ import com.example.ui.theme.SteelHairline
 import com.example.ui.theme.TealSignal
 import com.example.ui.theme.TitaniumWhite
 import com.example.ui.theme.VoidBlack
+import com.example.ui.theme.cardShape
+import com.example.ui.theme.chipShape
 import com.example.ui.viewmodel.InboxViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,9 +113,15 @@ fun InboxScreen(
     selectedConversationId: String?,
     onOpenConversation: (String) -> Unit,
     onOpenNexus: () -> Unit,
+    onOpenCustomizer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val custom = LocalBeamCustomization.current
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
+    val accentContainer = MaterialTheme.colorScheme.primaryContainer
+    val chipShape = custom.shapeStyle.chipShape(5.dp)
     var showNewSheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -141,8 +149,8 @@ fun InboxScreen(
                 ExtendedFloatingActionButton(
                     onClick = { showNewSheet = true },
                     modifier = Modifier.testTag("new_beam_fab"),
-                    shape = CutCornerShape(topStart = 10.dp, bottomEnd = 10.dp),
-                    containerColor = CyanPulse,
+                    shape = custom.shapeStyle.cardShape(10.dp),
+                    containerColor = accentPrimary,
                     contentColor = VoidBlack,
                     icon = { Icon(Icons.Filled.AddComment, contentDescription = null) },
                     text = {
@@ -165,7 +173,7 @@ fun InboxScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     containerColor = ObsidianSurface,
-                    borderColor = CyanPulse.copy(alpha = 0.45f)
+                    borderColor = accentPrimary.copy(alpha = 0.45f)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_beam_hub_banner),
@@ -187,21 +195,21 @@ fun InboxScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                BeamSignalOrb(size = 12.dp, color = CyanPulse)
+                                BeamSignalOrb(size = 12.dp, color = accentPrimary)
                                 Text(
                                     text = stringResource(R.string.beam_wordmark),
                                     style = MaterialTheme.typography.headlineMedium,
                                     color = PureWhite
                                 )
                                 Surface(
-                                    shape = CutCornerShape(4.dp),
-                                    color = CyanDeepContainer,
-                                    border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.55f))
+                                    shape = chipShape,
+                                    color = accentContainer,
+                                    border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.55f))
                                 ) {
                                     Text(
                                         text = "${uiState.activeBridgesCount} ONLINE",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = CyanLaser,
+                                        color = accentSoft,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
@@ -214,7 +222,7 @@ fun InboxScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             IconButton(
                                 onClick = { viewModel.syncAllSignals() },
                                 enabled = !uiState.isSyncing,
@@ -222,7 +230,7 @@ fun InboxScreen(
                             ) {
                                 if (uiState.isSyncing) {
                                     CircularProgressIndicator(
-                                        color = CyanPulse,
+                                        color = accentPrimary,
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -230,9 +238,19 @@ fun InboxScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Sync,
                                         contentDescription = "Sync all message channels",
-                                        tint = CyanPulse
+                                        tint = accentPrimary
                                     )
                                 }
+                            }
+                            IconButton(
+                                onClick = onOpenCustomizer,
+                                modifier = Modifier.testTag("open_customizer_header_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = "Customize BEAM interface",
+                                    tint = accentSoft
+                                )
                             }
                             IconButton(
                                 onClick = onOpenNexus,
@@ -254,8 +272,8 @@ fun InboxScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp),
-                        containerColor = CyanDeepContainer.copy(alpha = 0.72f),
-                        borderColor = CyanPulse.copy(alpha = 0.75f)
+                        containerColor = accentContainer.copy(alpha = 0.72f),
+                        borderColor = accentPrimary.copy(alpha = 0.75f)
                     ) {
                         Row(
                             modifier = Modifier
@@ -268,7 +286,7 @@ fun InboxScreen(
                                 Text(
                                     text = "DEFAULT SMS HANDLER STANDBY",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CyanLaser,
+                                    color = accentSoft,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
@@ -281,10 +299,10 @@ fun InboxScreen(
                             Button(
                                 onClick = { defaultSmsLauncher.launch(viewModel.buildDefaultSmsIntent()) },
                                 modifier = Modifier.testTag("inbox_set_default_sms_button"),
-                                shape = CutCornerShape(6.dp),
+                                shape = chipShape,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = CyanPulse,
+                                    containerColor = accentPrimary,
                                     contentColor = VoidBlack
                                 )
                             ) {
@@ -299,7 +317,7 @@ fun InboxScreen(
                     value = uiState.searchQuery,
                     onValueChange = viewModel::onSearchQueryChanged,
                     placeholder = { Text("Search threads, subjects, contacts, payloads...") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = CyanPulse) },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = accentPrimary) },
                     trailingIcon = {
                         if (uiState.searchQuery.isNotEmpty()) {
                             IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
@@ -308,7 +326,7 @@ fun InboxScreen(
                         }
                     },
                     singleLine = true,
-                    shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
+                    shape = custom.shapeStyle.cardShape(8.dp),
                     colors = beamFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -330,21 +348,21 @@ fun InboxScreen(
                             selected = isSelected,
                             onClick = { viewModel.onFilterSelected(filter) },
                             modifier = Modifier.testTag("filter_${filter.name.lowercase()}"),
-                            shape = CutCornerShape(5.dp),
+                            shape = chipShape,
                             label = {
                                 Text(filter.label, style = MaterialTheme.typography.labelMedium)
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = GunmetalCard,
                                 labelColor = TitaniumWhite,
-                                selectedContainerColor = CyanDeepContainer,
-                                selectedLabelColor = CyanPulse
+                                selectedContainerColor = accentContainer,
+                                selectedLabelColor = accentPrimary
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = isSelected,
                                 borderColor = SteelHairline,
-                                selectedBorderColor = CyanPulse
+                                selectedBorderColor = accentPrimary
                             )
                         )
                     }
@@ -356,6 +374,11 @@ fun InboxScreen(
                         onOpenNexus = onOpenNexus
                     )
                 } else {
+                    val cardSpacing = when (custom.uiDensity) {
+                        BeamUiDensity.COMPACT -> 6.dp
+                        BeamUiDensity.STANDARD -> 10.dp
+                        BeamUiDensity.SPACIOUS -> 14.dp
+                    }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -366,7 +389,7 @@ fun InboxScreen(
                             top = 4.dp,
                             bottom = 96.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(cardSpacing)
                     ) {
                         items(uiState.conversations, key = { it.id }) { conv ->
                             val dismissState = rememberSwipeToDismissBoxState(
@@ -386,7 +409,7 @@ fun InboxScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(CutCornerShape(topStart = 10.dp, bottomEnd = 10.dp))
+                                            .clip(custom.shapeStyle.cardShape(10.dp))
                                             .background(ErrorContainerDark)
                                             .padding(horizontal = 20.dp),
                                         contentAlignment = Alignment.CenterEnd
@@ -459,10 +482,18 @@ private fun ConversationRowCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val custom = LocalBeamCustomization.current
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
+    val cardPad = when (custom.uiDensity) {
+        BeamUiDensity.COMPACT -> 10.dp
+        BeamUiDensity.STANDARD -> 14.dp
+        BeamUiDensity.SPACIOUS -> 18.dp
+    }
     val accent = conversation.channelType.accentColor()
     val borderColor = when {
-        isSelected -> CyanPulse
-        conversation.unreadCount > 0 -> CyanPulse.copy(alpha = 0.6f)
+        isSelected -> accentPrimary
+        conversation.unreadCount > 0 -> accentPrimary.copy(alpha = 0.6f)
         else -> SteelHairline
     }
 
@@ -478,13 +509,13 @@ private fun ConversationRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(cardPad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
                 modifier = Modifier.size(46.dp),
-                shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
+                shape = custom.shapeStyle.cardShape(8.dp),
                 color = accent.copy(alpha = 0.14f),
                 border = BorderStroke(1.dp, accent.copy(alpha = 0.65f))
             ) {
@@ -516,7 +547,7 @@ private fun ConversationRowCard(
                             Icon(
                                 Icons.Filled.PushPin,
                                 contentDescription = "Pinned",
-                                tint = CyanPulse,
+                                tint = accentPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -531,7 +562,7 @@ private fun ConversationRowCard(
                     Text(
                         text = formatRelativeTimestamp(conversation.lastMessageTimestamp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (conversation.unreadCount > 0) CyanPulse else CoolGrey
+                        color = if (conversation.unreadCount > 0) accentPrimary else CoolGrey
                     )
                 }
 
@@ -539,7 +570,7 @@ private fun ConversationRowCard(
                     Text(
                         text = "SUBJ: ${conversation.subject}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = CyanLaser,
+                        color = accentSoft,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -573,21 +604,21 @@ private fun ConversationRowCard(
                             Icon(
                                 Icons.Filled.Bolt,
                                 contentDescription = null,
-                                tint = CyanLaser,
+                                tint = accentSoft,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 text = "RCS",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CyanLaser
+                                color = accentSoft
                             )
                         }
                     }
                     Spacer(Modifier.weight(1f))
                     if (conversation.unreadCount > 0) {
                         Surface(
-                            shape = CutCornerShape(4.dp),
-                            color = CyanPulse
+                            shape = custom.shapeStyle.chipShape(4.dp),
+                            color = accentPrimary
                         ) {
                             Text(
                                 text = "${conversation.unreadCount}",
@@ -609,6 +640,9 @@ private fun EmptySignalGridCard(
     onNewBeam: () -> Unit,
     onOpenNexus: () -> Unit
 ) {
+    val custom = LocalBeamCustomization.current
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val chipShape = custom.shapeStyle.chipShape(6.dp)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -618,14 +652,14 @@ private fun EmptySignalGridCard(
         CyberSurfaceCard(
             modifier = Modifier.fillMaxWidth(),
             containerColor = GunmetalCard,
-            borderColor = CyanPulse.copy(alpha = 0.5f)
+            borderColor = accentPrimary.copy(alpha = 0.5f)
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BeamSignalOrb(size = 20.dp, color = CyanPulse)
+                BeamSignalOrb(size = 20.dp, color = accentPrimary)
                 Text(
                     text = stringResource(R.string.empty_inbox_title),
                     style = MaterialTheme.typography.titleLarge,
@@ -640,9 +674,9 @@ private fun EmptySignalGridCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = onNewBeam,
-                        shape = CutCornerShape(6.dp),
+                        shape = chipShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = CyanPulse,
+                            containerColor = accentPrimary,
                             contentColor = VoidBlack
                         )
                     ) {
@@ -650,7 +684,7 @@ private fun EmptySignalGridCard(
                     }
                     Button(
                         onClick = onOpenNexus,
-                        shape = CutCornerShape(6.dp),
+                        shape = chipShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SlateSurface,
                             contentColor = PureWhite

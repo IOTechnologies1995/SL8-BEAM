@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.ChannelType
 import com.example.model.MessageDeliveryStatus
 import com.example.model.ScheduledBeamStatus
@@ -40,7 +42,7 @@ class BeamTypeConverters {
         ScheduledMessageEntity::class,
         IntegrationConfigEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(BeamTypeConverters::class)
@@ -54,13 +56,23 @@ abstract class BeamDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: BeamDatabase? = null
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN statusDetail TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): BeamDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     BeamDatabase::class.java,
                     "beam_nexus.db"
-                ).fallbackToDestructiveMigration(dropAllTables = true).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_3_4)
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

@@ -77,6 +77,7 @@ data class MessageEntity(
     val attachmentsJson: String = "[]",
     val timestamp: Long = System.currentTimeMillis(),
     val status: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
+    val statusDetail: String = "",
     val externalMessageId: String? = null
 ) {
     val attachments: List<AttachmentItem>

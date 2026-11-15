@@ -51,8 +51,6 @@ import com.example.ui.screens.InboxScreen
 import com.example.ui.screens.NexusScreen
 import com.example.ui.screens.ScheduledScreen
 import com.example.ui.theme.CoolGrey
-import com.example.ui.theme.CyanDeepContainer
-import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.GunmetalCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureWhite
@@ -88,6 +86,7 @@ fun BeamAppShell(
     initialDraftBody: String? = null
 ) {
     var activeTab by rememberSaveable { mutableStateOf("INBOX") }
+    var nexusInitialSection by rememberSaveable { mutableStateOf("BRIDGES") }
     var selectedConversationId by rememberSaveable { mutableStateOf(initialConversationId) }
 
     LaunchedEffect(initialConversationId) {
@@ -108,6 +107,8 @@ fun BeamAppShell(
     )
 
     val currentDest = TopDestination.valueOf(activeTab)
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val accentContainer = MaterialTheme.colorScheme.primaryContainer
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpanded = maxWidth >= 840.dp
@@ -123,11 +124,11 @@ fun BeamAppShell(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.padding(top = 12.dp, bottom = 8.dp)
                         ) {
-                            BeamSignalOrb(size = 12.dp, color = CyanPulse)
+                            BeamSignalOrb(size = 12.dp, color = accentPrimary)
                             Text(
                                 text = "BEAM",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CyanPulse,
+                                color = accentPrimary,
                                 modifier = Modifier.padding(top = 4.dp)
                             )
                         }
@@ -138,6 +139,9 @@ fun BeamAppShell(
                         NavigationRailItem(
                             selected = selected,
                             onClick = {
+                                if (dest == TopDestination.NEXUS) {
+                                    nexusInitialSection = "BRIDGES"
+                                }
                                 activeTab = dest.name
                                 if (dest != TopDestination.INBOX && !isExpanded) {
                                     selectedConversationId = null
@@ -147,9 +151,9 @@ fun BeamAppShell(
                             icon = { Icon(dest.icon, contentDescription = stringResource(dest.labelRes)) },
                             label = { Text(stringResource(dest.labelRes)) },
                             colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = CyanPulse,
-                                selectedTextColor = CyanPulse,
-                                indicatorColor = CyanDeepContainer,
+                                selectedIconColor = accentPrimary,
+                                selectedTextColor = accentPrimary,
+                                indicatorColor = accentContainer,
                                 unselectedIconColor = CoolGrey,
                                 unselectedTextColor = CoolGrey
                             )
@@ -167,7 +171,14 @@ fun BeamAppShell(
                                         viewModel = inboxViewModel,
                                         selectedConversationId = selectedConversationId,
                                         onOpenConversation = { selectedConversationId = it },
-                                        onOpenNexus = { activeTab = TopDestination.NEXUS.name },
+                                        onOpenNexus = {
+                                            nexusInitialSection = "BRIDGES"
+                                            activeTab = TopDestination.NEXUS.name
+                                        },
+                                        onOpenCustomizer = {
+                                            nexusInitialSection = "CUSTOMIZER"
+                                            activeTab = TopDestination.NEXUS.name
+                                        },
                                         modifier = Modifier.weight(0.44f)
                                     )
                                     VerticalDivider(color = SteelHairline)
@@ -197,14 +208,14 @@ fun BeamAppShell(
                                             ) {
                                                 CyberSurfaceCard(
                                                     containerColor = GunmetalCard,
-                                                    borderColor = CyanPulse.copy(alpha = 0.45f),
+                                                    borderColor = accentPrimary.copy(alpha = 0.45f),
                                                     shape = CutCornerShape(12.dp)
                                                 ) {
                                                     Column(
                                                         modifier = Modifier.padding(24.dp),
                                                         horizontalAlignment = Alignment.CenterHorizontally
                                                     ) {
-                                                        BeamSignalOrb(size = 18.dp, color = CyanPulse)
+                                                        BeamSignalOrb(size = 18.dp, color = accentPrimary)
                                                         Text(
                                                             text = "Select a transmission node",
                                                             style = MaterialTheme.typography.titleLarge,
@@ -244,14 +255,24 @@ fun BeamAppShell(
                                         viewModel = inboxViewModel,
                                         selectedConversationId = null,
                                         onOpenConversation = { selectedConversationId = it },
-                                        onOpenNexus = { activeTab = TopDestination.NEXUS.name }
+                                        onOpenNexus = {
+                                            nexusInitialSection = "BRIDGES"
+                                            activeTab = TopDestination.NEXUS.name
+                                        },
+                                        onOpenCustomizer = {
+                                            nexusInitialSection = "CUSTOMIZER"
+                                            activeTab = TopDestination.NEXUS.name
+                                        }
                                     )
                                 }
                             }
                         }
 
                         TopDestination.SCHEDULED -> ScheduledScreen(viewModel = scheduledViewModel)
-                        TopDestination.NEXUS -> NexusScreen(viewModel = nexusViewModel)
+                        TopDestination.NEXUS -> NexusScreen(
+                            viewModel = nexusViewModel,
+                            initialSection = nexusInitialSection
+                        )
                     }
                 }
             }
@@ -286,7 +307,12 @@ fun BeamAppShell(
                                     val selected = currentDest == dest
                                     NavigationBarItem(
                                         selected = selected,
-                                        onClick = { activeTab = dest.name },
+                                        onClick = {
+                                            if (dest == TopDestination.NEXUS) {
+                                                nexusInitialSection = "BRIDGES"
+                                            }
+                                            activeTab = dest.name
+                                        },
                                         modifier = Modifier.testTag(dest.tag),
                                         icon = {
                                             Icon(
@@ -301,9 +327,9 @@ fun BeamAppShell(
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = CyanPulse,
-                                            selectedTextColor = CyanPulse,
-                                            indicatorColor = CyanDeepContainer,
+                                            selectedIconColor = accentPrimary,
+                                            selectedTextColor = accentPrimary,
+                                            indicatorColor = accentContainer,
                                             unselectedIconColor = CoolGrey,
                                             unselectedTextColor = CoolGrey
                                         )
@@ -323,10 +349,20 @@ fun BeamAppShell(
                                 viewModel = inboxViewModel,
                                 selectedConversationId = null,
                                 onOpenConversation = { selectedConversationId = it },
-                                onOpenNexus = { activeTab = TopDestination.NEXUS.name }
+                                onOpenNexus = {
+                                    nexusInitialSection = "BRIDGES"
+                                    activeTab = TopDestination.NEXUS.name
+                                },
+                                onOpenCustomizer = {
+                                    nexusInitialSection = "CUSTOMIZER"
+                                    activeTab = TopDestination.NEXUS.name
+                                }
                             )
                             TopDestination.SCHEDULED -> ScheduledScreen(viewModel = scheduledViewModel)
-                            TopDestination.NEXUS -> NexusScreen(viewModel = nexusViewModel)
+                            TopDestination.NEXUS -> NexusScreen(
+                                viewModel = nexusViewModel,
+                                initialSection = nexusInitialSection
+                            )
                         }
                     }
                 }

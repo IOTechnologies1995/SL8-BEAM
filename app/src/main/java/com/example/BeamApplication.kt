@@ -67,5 +67,13 @@ class BeamApplication : Application() {
                 container.soundPlayer.isEnabled = enabled
             }
         }
+        appScope.launch {
+            container.preferences.customizationConfig.collect { cfg ->
+                container.soundPlayer.toneStyle = cfg.toneStyle
+                BeamNotificationHelper.activeNotificationStyle = cfg.notificationStyle
+                BeamNotificationHelper.vibrateEnabled = cfg.notificationVibrate
+                BeamNotificationHelper.accentArgb = cfg.accentPreset.primaryHex.toInt()
+            }
+        }
     }
 }
