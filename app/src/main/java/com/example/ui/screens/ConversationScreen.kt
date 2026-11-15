@@ -348,7 +348,8 @@ fun ConversationScreen(
                     items(uiState.messages, key = { it.id }) { msg ->
                         MessageBubbleRow(
                             message = msg,
-                            onAttachmentClick = viewModel::openAttachment
+                            onAttachmentClick = viewModel::openAttachment,
+                            onRetryClick = { viewModel.retryMessage(msg) }
                         )
                     }
                 }
@@ -506,7 +507,8 @@ fun ConversationScreen(
 @Composable
 private fun MessageBubbleRow(
     message: MessageEntity,
-    onAttachmentClick: (com.example.model.AttachmentItem) -> Unit
+    onAttachmentClick: (com.example.model.AttachmentItem) -> Unit,
+    onRetryClick: () -> Unit
 ) {
     val isMe = message.isFromMe
     val accent = message.channelType.accentColor()
@@ -517,7 +519,11 @@ private fun MessageBubbleRow(
     }
 
     val containerColor = if (isMe) CyanDeepContainer else GunmetalCard
-    val borderColor = if (isMe) CyanPulse.copy(alpha = 0.65f) else SteelHairline
+    val borderColor = when {
+        message.status == MessageDeliveryStatus.FAILED -> ErrorCrimson.copy(alpha = 0.8f)
+        isMe -> CyanPulse.copy(alpha = 0.65f)
+        else -> SteelHairline
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -593,6 +599,20 @@ private fun MessageBubbleRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = statusColor
                     )
+                    if (message.status == MessageDeliveryStatus.FAILED) {
+                        TextButton(
+                            onClick = onRetryClick,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text(
+                                text = "RETRY",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyanPulse,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }

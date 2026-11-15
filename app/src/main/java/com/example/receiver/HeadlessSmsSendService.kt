@@ -36,12 +36,6 @@ class HeadlessSmsSendService : Service() {
 
                     CoroutineScope(Dispatchers.IO).launch {
                         val messageId = UUID.randomUUID().toString()
-                        val res = DirectSmsDispatcher.sendDirectSms(
-                            context = applicationContext,
-                            messageId = messageId,
-                            recipients = recipients,
-                            body = messageBody
-                        )
                         val db = app.container.database
                         val convDao = db.conversationDao()
                         val msgDao = db.messageDao()
@@ -67,12 +61,19 @@ class HeadlessSmsSendService : Service() {
                                 body = messageBody,
                                 channelType = ChannelType.SMS,
                                 timestamp = now,
-                                status = if (res.isSuccess) MessageDeliveryStatus.SENT else MessageDeliveryStatus.FAILED
+                                status = MessageDeliveryStatus.SENDING
                             )
+                        )
+                        val res = DirectSmsDispatcher.sendDirectSms(
+                            context = applicationContext,
+                            messageId = messageId,
+                            recipients = recipients,
+                            body = messageBody
                         )
                         if (res.isSuccess) {
                             app.container.soundPlayer.playSendSound()
                         } else {
+                            msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED)
                             app.container.soundPlayer.playErrorSound()
                         }
                         stopSelf(startId)

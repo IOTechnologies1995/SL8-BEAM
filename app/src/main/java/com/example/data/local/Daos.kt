@@ -69,6 +69,9 @@ interface MessageDao {
     @Query("UPDATE messages SET status = :status WHERE id = :messageId")
     suspend fun updateMessageStatus(messageId: String, status: MessageDeliveryStatus)
 
+    @Query("DELETE FROM messages WHERE id = :messageId")
+    suspend fun deleteMessage(messageId: String)
+
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE externalMessageId = :externalId)")
     suspend fun existsByExternalId(externalId: String): Boolean
 

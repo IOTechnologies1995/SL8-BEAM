@@ -88,7 +88,7 @@ class DiscordBridgeService(
         content: String,
         attachments: List<AttachmentItem>
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        retryOnTransientIo {
             val cleaned = webhookUrl.trim()
             require(cleaned.isNotBlank()) { "Discord webhook URL is not configured." }
             val urlWithWait = if (cleaned.contains("?")) "$cleaned&wait=true" else "$cleaned?wait=true"
@@ -123,7 +123,7 @@ class DiscordBridgeService(
         content: String,
         attachments: List<AttachmentItem>
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        retryOnTransientIo {
             val token = botToken.trim().removePrefix("Bot ")
             val channel = channelId.trim()
             require(token.isNotBlank() && channel.isNotBlank()) {
@@ -152,6 +152,16 @@ class DiscordBridgeService(
                 parsed?.id?.ifBlank { null } ?: "discord-bot-${System.currentTimeMillis()}"
             }
         }
+    }
+
+    private suspend fun <T> retryOnTransientIo(block: () -> T): Result<T> {
+        val first = runCatching(block)
+        val err = first.exceptionOrNull()
+        if (err is java.io.IOException) {
+            kotlinx.coroutines.delay(350L)
+            return runCatching(block)
+        }
+        return first
     }
 
     suspend fun fetchChannelMessages(

@@ -69,7 +69,7 @@ class EmailBridgeService {
         body: String,
         attachments: List<AttachmentItem>
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        val attempt: () -> String = {
             val cleanRecipients = toAddresses.map { it.trim() }.filter { it.contains("@") }
             require(cleanRecipients.isNotEmpty()) { "Add at least one valid recipient email address." }
             require(config.emailAddress.contains("@") && config.password.isNotBlank()) {
@@ -109,7 +109,6 @@ class EmailBridgeService {
                     attachments = attachments
                 )
 
-                // Dot-stuffing per RFC 5321
                 mimePayload.lineSequence().forEach { line ->
                     val safeLine = if (line.startsWith(".")) ".$line" else line
                     writer.print("$safeLine\r\n")
@@ -122,6 +121,13 @@ class EmailBridgeService {
                 readSmtpResponse(reader)
             }
             messageId
+        }
+        val first = runCatching(attempt)
+        if (first.exceptionOrNull() is java.io.IOException) {
+            kotlinx.coroutines.delay(350L)
+            runCatching(attempt)
+        } else {
+            first
         }
     }
 

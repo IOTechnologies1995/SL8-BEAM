@@ -106,7 +106,7 @@ class MessengerBridgeService(
         recipientPsid: String,
         text: String
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        val attempt: () -> String = {
             val token = pageAccessToken.trim()
             val psid = recipientPsid.trim()
             require(token.isNotBlank() && psid.isNotBlank()) {
@@ -133,6 +133,13 @@ class MessengerBridgeService(
                 val parsed = runCatching { json.decodeFromString<MessengerSendResponse>(body) }.getOrNull()
                 parsed?.messageId?.ifBlank { null } ?: "messenger-${System.currentTimeMillis()}"
             }
+        }
+        val first = runCatching(attempt)
+        if (first.exceptionOrNull() is java.io.IOException) {
+            kotlinx.coroutines.delay(350L)
+            runCatching(attempt)
+        } else {
+            first
         }
     }
 

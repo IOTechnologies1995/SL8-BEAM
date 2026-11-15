@@ -91,6 +91,9 @@ class BeamRepository(
     fun observeConversation(conversationId: String): Flow<ConversationEntity?> =
         conversationDao.observeConversation(conversationId)
 
+    suspend fun getConversationById(conversationId: String): ConversationEntity? =
+        conversationDao.getConversationById(conversationId)
+
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
         messageDao.observeMessagesForConversation(conversationId)
 
@@ -225,31 +228,48 @@ class BeamRepository(
 
         val result: Result<DispatchOutcome> = when (effectiveChannel) {
             ChannelType.SMS -> {
+                val pendingMsg = MessageEntity(
+                    id = messageId,
+                    conversationId = conversation.id,
+                    senderName = "You",
+                    isFromMe = true,
+                    body = trimmedBody,
+                    channelType = ChannelType.SMS,
+                    attachmentsJson = "[]",
+                    timestamp = now,
+                    status = MessageDeliveryStatus.SENDING
+                )
+                messageDao.insertMessage(pendingMsg)
+
                 val directRes = DirectSmsDispatcher.sendDirectSms(
                     context = appContext,
                     messageId = messageId,
                     recipients = conversation.recipients,
                     body = trimmedBody
                 )
-                directRes.map { statusMsg ->
-                    val msg = MessageEntity(
-                        id = messageId,
-                        conversationId = conversation.id,
-                        senderName = "You",
-                        isFromMe = true,
-                        body = trimmedBody,
-                        channelType = ChannelType.SMS,
-                        attachmentsJson = "[]",
-                        timestamp = now,
-                        status = MessageDeliveryStatus.SENDING
-                    )
-                    messageDao.insertMessage(msg)
+                if (directRes.isSuccess) {
                     conversationDao.updateLastMessage(conversation.id, preview, now)
-                    DispatchOutcome(statusMsg, msg)
+                    Result.success(DispatchOutcome(directRes.getOrThrow(), pendingMsg))
+                } else {
+                    messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED)
+                    Result.failure(directRes.exceptionOrNull() ?: IllegalStateException("SMS dispatch failed"))
                 }
             }
 
             ChannelType.MMS -> {
+                val pendingMsg = MessageEntity(
+                    id = messageId,
+                    conversationId = conversation.id,
+                    senderName = "You",
+                    isFromMe = true,
+                    body = trimmedBody,
+                    channelType = ChannelType.MMS,
+                    attachmentsJson = BeamJson.encodeAttachments(attachments),
+                    timestamp = now,
+                    status = MessageDeliveryStatus.SENDING
+                )
+                messageDao.insertMessage(pendingMsg)
+
                 val mmsRes = DirectSmsDispatcher.sendDirectMmsOrFallback(
                     context = appContext,
                     messageId = messageId,
@@ -258,31 +278,25 @@ class BeamRepository(
                     body = trimmedBody,
                     attachments = attachments
                 )
-                mmsRes.map { statusMsg ->
-                    val msg = MessageEntity(
-                        id = messageId,
-                        conversationId = conversation.id,
-                        senderName = "You",
-                        isFromMe = true,
-                        body = trimmedBody,
-                        channelType = ChannelType.MMS,
-                        attachmentsJson = BeamJson.encodeAttachments(attachments),
-                        timestamp = now,
-                        status = if (statusMsg.contains("directly", ignoreCase = true)) {
-                            MessageDeliveryStatus.SENT
-                        } else {
-                            MessageDeliveryStatus.HANDED_TO_SYSTEM
-                        }
-                    )
-                    messageDao.insertMessage(msg)
+                if (mmsRes.isSuccess) {
+                    val statusMsg = mmsRes.getOrThrow()
+                    val finalStatus = if (statusMsg.contains("directly", ignoreCase = true)) {
+                        MessageDeliveryStatus.SENDING
+                    } else {
+                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.HANDED_TO_SYSTEM)
+                        MessageDeliveryStatus.HANDED_TO_SYSTEM
+                    }
                     conversationDao.updateLastMessage(conversation.id, preview, now)
-                    DispatchOutcome(statusMsg, msg)
+                    Result.success(DispatchOutcome(statusMsg, pendingMsg.copy(status = finalStatus)))
+                } else {
+                    messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED)
+                    Result.failure(mmsRes.exceptionOrNull() ?: IllegalStateException("MMS dispatch failed"))
                 }
             }
 
             ChannelType.RCS -> {
                 val routeViaGoogle = preferences.routeRcsViaGoogleMessages.first()
-                val res = if (routeViaGoogle) {
+                if (routeViaGoogle) {
                     SystemDispatchHelper.dispatchSystemMessaging(
                         context = appContext,
                         channelType = ChannelType.RCS,
@@ -290,19 +304,24 @@ class BeamRepository(
                         body = trimmedBody,
                         attachments = attachments,
                         preferGoogleMessages = true
-                    )
+                    ).map { statusMsg ->
+                        val msg = MessageEntity(
+                            id = messageId,
+                            conversationId = conversation.id,
+                            senderName = "You",
+                            isFromMe = true,
+                            body = trimmedBody,
+                            channelType = ChannelType.RCS,
+                            attachmentsJson = BeamJson.encodeAttachments(attachments),
+                            timestamp = now,
+                            status = MessageDeliveryStatus.HANDED_TO_SYSTEM
+                        )
+                        messageDao.insertMessage(msg)
+                        conversationDao.updateLastMessage(conversation.id, preview, now)
+                        DispatchOutcome(statusMsg, msg)
+                    }
                 } else {
-                    DirectSmsDispatcher.sendDirectMmsOrFallback(
-                        context = appContext,
-                        messageId = messageId,
-                        channelType = ChannelType.RCS,
-                        recipients = conversation.recipients,
-                        body = trimmedBody,
-                        attachments = attachments
-                    )
-                }
-                res.map { statusMsg ->
-                    val msg = MessageEntity(
+                    val pendingMsg = MessageEntity(
                         id = messageId,
                         conversationId = conversation.id,
                         senderName = "You",
@@ -311,15 +330,32 @@ class BeamRepository(
                         channelType = ChannelType.RCS,
                         attachmentsJson = BeamJson.encodeAttachments(attachments),
                         timestamp = now,
-                        status = if (statusMsg.contains("Transmitted", ignoreCase = true)) {
-                            MessageDeliveryStatus.SENT
+                        status = MessageDeliveryStatus.SENDING
+                    )
+                    messageDao.insertMessage(pendingMsg)
+
+                    val rcsRes = DirectSmsDispatcher.sendDirectMmsOrFallback(
+                        context = appContext,
+                        messageId = messageId,
+                        channelType = ChannelType.RCS,
+                        recipients = conversation.recipients,
+                        body = trimmedBody,
+                        attachments = attachments
+                    )
+                    if (rcsRes.isSuccess) {
+                        val statusMsg = rcsRes.getOrThrow()
+                        val finalStatus = if (statusMsg.contains("directly", ignoreCase = true)) {
+                            MessageDeliveryStatus.SENDING
                         } else {
+                            messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.HANDED_TO_SYSTEM)
                             MessageDeliveryStatus.HANDED_TO_SYSTEM
                         }
-                    )
-                    messageDao.insertMessage(msg)
-                    conversationDao.updateLastMessage(conversation.id, preview, now)
-                    DispatchOutcome(statusMsg, msg)
+                        conversationDao.updateLastMessage(conversation.id, preview, now)
+                        Result.success(DispatchOutcome(statusMsg, pendingMsg.copy(status = finalStatus)))
+                    } else {
+                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED)
+                        Result.failure(rcsRes.exceptionOrNull() ?: IllegalStateException("RCS dispatch failed"))
+                    }
                 }
             }
 
@@ -480,6 +516,23 @@ class BeamRepository(
             soundPlayer.playSendSound()
         } else {
             soundPlayer.playErrorSound()
+        }
+        return result
+    }
+
+    suspend fun retryFailedMessage(
+        conversation: ConversationEntity,
+        failedMessage: MessageEntity
+    ): Result<DispatchOutcome> {
+        val result = sendMessage(
+            conversation = conversation,
+            body = failedMessage.body,
+            attachments = failedMessage.attachments,
+            subjectOverride = failedMessage.subject.ifBlank { null },
+            overrideChannel = failedMessage.channelType
+        )
+        if (result.isSuccess) {
+            messageDao.deleteMessage(failedMessage.id)
         }
         return result
     }

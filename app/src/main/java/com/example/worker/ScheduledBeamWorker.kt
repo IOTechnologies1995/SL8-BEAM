@@ -35,6 +35,19 @@ class ScheduledBeamWorker(
         return when (scheduled.channelType) {
             ChannelType.SMS -> {
                 val msgId = UUID.randomUUID().toString()
+                val now = System.currentTimeMillis()
+                messageDao.insertMessage(
+                    MessageEntity(
+                        id = msgId,
+                        conversationId = scheduled.conversationId,
+                        senderName = "You",
+                        isFromMe = true,
+                        body = scheduled.body,
+                        channelType = ChannelType.SMS,
+                        timestamp = now,
+                        status = MessageDeliveryStatus.SENDING
+                    )
+                )
                 val res = DirectSmsDispatcher.sendDirectSms(
                     context = applicationContext,
                     messageId = msgId,
@@ -43,19 +56,6 @@ class ScheduledBeamWorker(
                 )
                 res.fold(
                     onSuccess = {
-                        val now = System.currentTimeMillis()
-                        messageDao.insertMessage(
-                            MessageEntity(
-                                id = msgId,
-                                conversationId = scheduled.conversationId,
-                                senderName = "You",
-                                isFromMe = true,
-                                body = scheduled.body,
-                                channelType = ChannelType.SMS,
-                                timestamp = now,
-                                status = MessageDeliveryStatus.SENT
-                            )
-                        )
                         conversationDao.updateLastMessage(scheduled.conversationId, scheduled.body, now)
                         scheduledDao.updateStatus(scheduledId, ScheduledBeamStatus.SENT, null)
                         soundPlayer.playSendSound()
@@ -70,6 +70,7 @@ class ScheduledBeamWorker(
                         Result.success()
                     },
                     onFailure = { err ->
+                        messageDao.updateMessageStatus(msgId, MessageDeliveryStatus.FAILED)
                         soundPlayer.playErrorSound()
                         scheduledDao.updateStatus(
                             scheduledId,

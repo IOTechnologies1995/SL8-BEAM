@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.dispatch.DirectSmsDispatcher
 import com.example.data.dispatch.PermissionHelper
 import com.example.data.local.BeamJson
 import com.example.data.local.BeamTypeConverters
@@ -69,5 +70,14 @@ class ExampleRobolectricTest {
     assertFalse(status.isDefaultSmsApp)
     assertNotNull(PermissionHelper.buildSetDefaultSmsIntent(context))
     assertTrue(PermissionHelper.requiredSmsPermissions.isNotEmpty())
+  }
+
+  @Test
+  fun `destination address normalization strips formatting while preserving shortcodes and plus prefix`() {
+    assertEquals("5551234567", DirectSmsDispatcher.normalizeDestinationAddress("(555) 123-4567"))
+    assertEquals("+15551234567", DirectSmsDispatcher.normalizeDestinationAddress(" +1 (555) 123-4567 "))
+    assertEquals("ALERTS-US", DirectSmsDispatcher.normalizeDestinationAddress(" ALERTS-US "))
+    assertEquals("ops@beam.io", DirectSmsDispatcher.normalizeDestinationAddress(" ops@beam.io "))
+    assertEquals("", DirectSmsDispatcher.normalizeDestinationAddress("   "))
   }
 }

@@ -139,7 +139,6 @@ class ChatViewModel(
     }
 
     fun sendNow() {
-        val conv = uiState.value.conversation ?: return
         val body = _draftText.value
         val attachments = _pendingAttachments.value
         if (body.isBlank() && attachments.isEmpty()) {
@@ -149,6 +148,12 @@ class ChatViewModel(
         }
 
         viewModelScope.launch {
+            val conv = uiState.value.conversation ?: repository.getConversationById(conversationId)
+            if (conv == null) {
+                repository.playErrorSound()
+                _statusBanner.value = "Channel is still initializing — try again."
+                return@launch
+            }
             _isBusy.value = true
             val result = repository.sendMessage(
                 conversation = conv,
@@ -166,6 +171,19 @@ class ChatViewModel(
                 onFailure = { err ->
                     _statusBanner.value = err.message ?: "Transmission fault"
                 }
+            )
+        }
+    }
+
+    fun retryMessage(message: MessageEntity) {
+        viewModelScope.launch {
+            val conv = uiState.value.conversation ?: repository.getConversationById(conversationId) ?: return@launch
+            _isBusy.value = true
+            val result = repository.retryFailedMessage(conv, message)
+            _isBusy.value = false
+            result.fold(
+                onSuccess = { outcome -> _statusBanner.value = outcome.statusText },
+                onFailure = { err -> _statusBanner.value = err.message ?: "Retry failed" }
             )
         }
     }
