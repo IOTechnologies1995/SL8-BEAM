@@ -17,20 +17,25 @@ import kotlinx.coroutines.launch
 class SmsStatusReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
         val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID) ?: return
         val address = intent.getStringExtra(EXTRA_RECIPIENT_ADDRESS).orEmpty()
         val body = intent.getStringExtra(EXTRA_MESSAGE_BODY).orEmpty()
         val retryCount = intent.getIntExtra(EXTRA_RETRY_COUNT, 0)
         val radioErrorCode = intent.getIntExtra("errorCode", -1)
+        // CRITICAL: Read resultCode synchronously BEFORE calling goAsync(), because
+        // BroadcastReceiver.goAsync() nulls mPendingResult and causes subsequent
+        // getResultCode() / resultCode reads to return 0 (RESULT_CANCELED).
+        val effectiveResultCode = resultCode
         val app = context.applicationContext as? BeamApplication ?: return
         val pendingResult = goAsync()
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val msgDao = app.container.database.messageDao()
-                when (intent.action) {
+                when (action) {
                     ACTION_SMS_SENT -> {
-                        if (resultCode == Activity.RESULT_OK) {
+                        if (isSentSuccess(effectiveResultCode, radioErrorCode)) {
                             msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.SENT, "")
                         } else if (retryCount < 1 && address.isNotBlank() && body.isNotBlank()) {
                             // Automatic silent retry on first-attempt transient radio/SIM/IMS handoff failure
@@ -44,42 +49,27 @@ class SmsStatusReceiver : BroadcastReceiver() {
                             )
                             if (retryRes.isFailure) {
                                 val detail = retryRes.exceptionOrNull()?.message
-                                    ?: describeSmsFault(resultCode, radioErrorCode)
+                                    ?: describeSmsFault(effectiveResultCode, radioErrorCode)
                                 msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, detail)
                                 app.container.soundPlayer.playErrorSound()
                             }
                         } else {
-                            val detail = describeSmsFault(resultCode, radioErrorCode)
+                            val detail = describeSmsFault(effectiveResultCode, radioErrorCode)
                             msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, detail)
                             app.container.soundPlayer.playErrorSound()
                         }
                     }
 
                     ACTION_SMS_DELIVERED -> {
-                        if (resultCode == Activity.RESULT_OK) {
+                        if (effectiveResultCode == Activity.RESULT_OK || effectiveResultCode == 0) {
                             msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.DELIVERED, "")
                         }
                     }
                 }
             } finally {
-                pendingResult.finish()
+                pendingResult?.finish()
             }
         }
-    }
-
-    private fun describeSmsFault(resultCode: Int, radioErrorCode: Int): String {
-        val base = when (resultCode) {
-            SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "Carrier rejected (generic failure)"
-            SmsManager.RESULT_ERROR_RADIO_OFF -> "Cellular radio is off / Airplane Mode"
-            SmsManager.RESULT_ERROR_NULL_PDU -> "Carrier PDU encoding error"
-            SmsManager.RESULT_ERROR_NO_SERVICE -> "No cellular signal"
-            SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> "Carrier SMS rate limit reached"
-            SmsManager.RESULT_ERROR_FDN_CHECK_FAILURE -> "Blocked by Fixed Dialing (FDN)"
-            SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED,
-            SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED -> "Shortcode not permitted"
-            else -> "Carrier status code $resultCode"
-        }
-        return if (radioErrorCode >= 0) "$base (err $radioErrorCode)" else base
     }
 
     companion object {
@@ -89,5 +79,30 @@ class SmsStatusReceiver : BroadcastReceiver() {
         const val EXTRA_RECIPIENT_ADDRESS = "extra_recipient_address"
         const val EXTRA_MESSAGE_BODY = "extra_message_body"
         const val EXTRA_RETRY_COUNT = "extra_retry_count"
+
+        /**
+         * SmsManager documents all failure codes as positive integers >= 1 (or attaches
+         * a non-negative "errorCode" extra). Some carrier/IMS stacks invoke sentIntent.send()
+         * with code 0 (PendingIntent default / RESULT_ERROR_NONE) when transmission succeeds.
+         */
+        fun isSentSuccess(resultCode: Int, radioErrorCode: Int): Boolean {
+            if (resultCode == Activity.RESULT_OK) return true
+            return resultCode == 0 && radioErrorCode < 0
+        }
+
+        fun describeSmsFault(resultCode: Int, radioErrorCode: Int): String {
+            val base = when (resultCode) {
+                SmsManager.RESULT_ERROR_GENERIC_FAILURE -> "Carrier rejected (generic failure)"
+                SmsManager.RESULT_ERROR_RADIO_OFF -> "Cellular radio is off / Airplane Mode"
+                SmsManager.RESULT_ERROR_NULL_PDU -> "Carrier PDU encoding error"
+                SmsManager.RESULT_ERROR_NO_SERVICE -> "No cellular signal"
+                SmsManager.RESULT_ERROR_LIMIT_EXCEEDED -> "Carrier SMS rate limit reached"
+                SmsManager.RESULT_ERROR_FDN_CHECK_FAILURE -> "Blocked by Fixed Dialing (FDN)"
+                SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED,
+                SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED -> "Shortcode not permitted"
+                else -> "Carrier status code $resultCode"
+            }
+            return if (radioErrorCode >= 0) "$base (err $radioErrorCode)" else base
+        }
     }
 }
