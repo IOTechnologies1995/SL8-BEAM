@@ -59,12 +59,18 @@ jobs:
 
       - name: Decode Release Keystore (if configured)
         id: release_signing
-        if: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.STORE_PASSWORD }}
+          KEY_PW: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > my-upload-key.jks
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PW" ] && [ -n "$KEY_PW" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > my-upload-key.jks
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Signing secrets not configured; skipping release APK."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build Signed Release APK (if signing secrets configured)
         if: steps.release_signing.outputs.enabled == 'true'
