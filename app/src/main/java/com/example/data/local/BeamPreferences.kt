@@ -29,6 +29,9 @@ class BeamPreferences(private val context: Context) {
         val TONE_STYLE = stringPreferencesKey("custom_tone_style")
         val NOTIFICATION_STYLE = stringPreferencesKey("custom_notification_style")
         val NOTIFICATION_VIBRATE = booleanPreferencesKey("custom_notification_vibrate")
+        val NOTIFICATION_QUICK_REPLY = booleanPreferencesKey("custom_notification_quick_reply")
+        val NOTIFICATION_RINGTONE_URI = stringPreferencesKey("custom_notification_ringtone_uri")
+        val NOTIFICATION_RINGTONE_TITLE = stringPreferencesKey("custom_notification_ringtone_title")
     }
 
     val onboardingDismissed: Flow<Boolean> = context.beamDataStore.data.map { prefs ->
@@ -67,7 +70,12 @@ class BeamPreferences(private val context: Context) {
             showHudGrid = prefs[Keys.SHOW_HUD_GRID] ?: true,
             toneStyle = tone,
             notificationStyle = notifStyle,
-            notificationVibrate = prefs[Keys.NOTIFICATION_VIBRATE] ?: true
+            notificationVibrate = prefs[Keys.NOTIFICATION_VIBRATE] ?: true,
+            notificationQuickReplyEnabled = prefs[Keys.NOTIFICATION_QUICK_REPLY] ?: true,
+            notificationRingtoneUri = prefs[Keys.NOTIFICATION_RINGTONE_URI]?.takeIf { it.isNotBlank() },
+            notificationRingtoneTitle = prefs[Keys.NOTIFICATION_RINGTONE_TITLE]
+                ?.takeIf { it.isNotBlank() }
+                ?: "BEAM Synth Chimes"
         )
     }
 
@@ -118,5 +126,21 @@ class BeamPreferences(private val context: Context) {
 
     suspend fun setNotificationVibrate(enabled: Boolean) {
         context.beamDataStore.edit { prefs -> prefs[Keys.NOTIFICATION_VIBRATE] = enabled }
+    }
+
+    suspend fun setNotificationQuickReplyEnabled(enabled: Boolean) {
+        context.beamDataStore.edit { prefs -> prefs[Keys.NOTIFICATION_QUICK_REPLY] = enabled }
+    }
+
+    suspend fun setNotificationRingtone(uri: String?, title: String) {
+        context.beamDataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) {
+                prefs.remove(Keys.NOTIFICATION_RINGTONE_URI)
+                prefs[Keys.NOTIFICATION_RINGTONE_TITLE] = "BEAM Synth Chimes"
+            } else {
+                prefs[Keys.NOTIFICATION_RINGTONE_URI] = uri
+                prefs[Keys.NOTIFICATION_RINGTONE_TITLE] = title.ifBlank { "Custom System Tone" }
+            }
+        }
     }
 }

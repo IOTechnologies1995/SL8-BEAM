@@ -73,6 +73,8 @@ class BeamApplication : Application() {
                 BeamNotificationHelper.activeNotificationStyle = cfg.notificationStyle
                 BeamNotificationHelper.vibrateEnabled = cfg.notificationVibrate
                 BeamNotificationHelper.accentArgb = cfg.accentPreset.primaryHex.toInt()
+                BeamNotificationHelper.quickReplyEnabled = cfg.notificationQuickReplyEnabled
+                BeamNotificationHelper.customRingtoneUri = cfg.notificationRingtoneUri
             }
         }
     }

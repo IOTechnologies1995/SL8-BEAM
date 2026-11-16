@@ -133,6 +133,12 @@ enum class BeamToneStyle(val label: String, val description: String) {
     CYBER_CHIRP("Cyber Chirp", "Classic BEAM harmonic sweep"),
     ORBITAL_CHIME("Orbital Bell", "Crystalline high-clarity chimes"),
     RETRO_SYNTH("Retro Pulse", "Dual-note cybernetic arpeggio"),
+    QUANTUM_DROP("Quantum Drop", "Crisp descending sub-harmonic ping"),
+    HYPER_PING("Hyper Ping", "Telemetry sonar pulse with octave echo"),
+    PLASMA_BELL("Plasma Bell", "Shimmering FM crystal resonance"),
+    SOLAR_HARP("Solar Harp", "Warm ascending 3-note futuristic chord"),
+    SUBSPACE_ECHO("Subspace Echo", "Deep atmospheric dual-pulse beacon"),
+    CIPHER_BEEP("Cipher Data", "Tight 4-pip encrypted handshake"),
     STEALTH_CLICK("Stealth Tick", "Subtle ultra-short tactile click"),
     SILENT("Silent", "All synthesized chimes muted")
 }
@@ -150,6 +156,9 @@ data class BeamCustomizationConfig(
     val showHudGrid: Boolean = true,
     val toneStyle: BeamToneStyle = BeamToneStyle.CYBER_CHIRP,
     val notificationStyle: BeamNotificationStyle = BeamNotificationStyle.HUD_TACTICAL,
-    val notificationVibrate: Boolean = true
+    val notificationVibrate: Boolean = true,
+    val notificationQuickReplyEnabled: Boolean = true,
+    val notificationRingtoneUri: String? = null,
+    val notificationRingtoneTitle: String = "BEAM Synth Chimes"
 )
 

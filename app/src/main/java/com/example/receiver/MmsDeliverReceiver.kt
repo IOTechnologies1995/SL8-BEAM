@@ -74,7 +74,9 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                         status = MessageDeliveryStatus.DELIVERED
                     )
                 )
-                app.container.soundPlayer.playReceiveSound()
+                if (BeamNotificationHelper.shouldPlaySynthOnIncomingNotification()) {
+                    app.container.soundPlayer.playReceiveSound()
+                }
                 BeamNotificationHelper.showIncomingMessageNotification(
                     context = context,
                     notificationId = convId.hashCode(),

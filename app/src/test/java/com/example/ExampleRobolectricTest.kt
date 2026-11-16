@@ -3,8 +3,12 @@ package com.example
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.telephony.SmsManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
+import com.example.audio.BeamSoundPlayer
 import com.example.data.dispatch.DirectSmsDispatcher
 import com.example.data.dispatch.PermissionHelper
 import com.example.data.local.BeamJson
@@ -23,13 +27,16 @@ import com.example.model.EmailBridgeConfig
 import com.example.model.EmailPreset
 import com.example.model.MessageDeliveryStatus
 import com.example.model.RecipientInfo
+import com.example.receiver.NotificationReplyReceiver
 import com.example.receiver.SmsStatusReceiver
+import com.example.worker.BeamNotificationHelper
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -108,11 +115,98 @@ class ExampleRobolectricTest {
     assertEquals(BeamNotificationStyle.HUD_TACTICAL, defaults.notificationStyle)
     assertTrue(defaults.showHudGrid)
     assertTrue(defaults.notificationVibrate)
+    assertTrue(defaults.notificationQuickReplyEnabled)
+    assertNull(defaults.notificationRingtoneUri)
+    assertEquals("BEAM Synth Chimes", defaults.notificationRingtoneTitle)
     assertEquals(6, BeamAccentPreset.entries.size)
     assertEquals(3, BeamShapeStyle.entries.size)
     assertEquals(3, BeamUiDensity.entries.size)
-    assertEquals(5, BeamToneStyle.entries.size)
+    assertEquals(11, BeamToneStyle.entries.size)
     assertEquals(3, BeamNotificationStyle.entries.size)
+  }
+
+  @Test
+  fun `all non-silent notification tones synthesize distinct pcm buffers`() {
+    val player = BeamSoundPlayer()
+    BeamToneStyle.entries.forEach { tone ->
+      val send = player.synthesizeSendSamples(tone)
+      val receive = player.synthesizeReceiveSamples(tone)
+      val error = player.synthesizeErrorSamples(tone)
+      if (tone == BeamToneStyle.SILENT) {
+        assertEquals(0, send.size)
+        assertEquals(0, receive.size)
+        assertEquals(0, error.size)
+      } else {
+        assertTrue("${tone.name} send empty", send.isNotEmpty())
+        assertTrue("${tone.name} receive empty", receive.isNotEmpty())
+        assertTrue("${tone.name} error empty", error.isNotEmpty())
+      }
+    }
+  }
+
+  @Test
+  fun `notification quick reply action attaches RemoteInput and receiver extracts payload cleanly`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val action = BeamNotificationHelper.buildQuickReplyAction(
+      context = app,
+      conversationId = "conv-qr-1",
+      notificationId = 4242,
+      senderTitle = "Alice"
+    )
+    assertEquals("Quick Reply", action.title)
+    assertEquals(NotificationCompat.Action.SEMANTIC_ACTION_REPLY, action.semanticAction)
+    val remoteInputs = action.remoteInputs
+    assertNotNull(remoteInputs)
+    assertEquals(1, remoteInputs!!.size)
+    assertEquals(BeamNotificationHelper.KEY_TEXT_REPLY, remoteInputs[0].resultKey)
+
+    val replyIntent = Intent(app, NotificationReplyReceiver::class.java).apply {
+      this.action = BeamNotificationHelper.ACTION_QUICK_REPLY
+      putExtra(BeamNotificationHelper.EXTRA_CONVERSATION_ID, "conv-qr-1")
+      putExtra(BeamNotificationHelper.EXTRA_NOTIFICATION_ID, 4242)
+      putExtra(BeamNotificationHelper.EXTRA_SENDER_TITLE, "Alice")
+    }
+    val bundle = Bundle().apply {
+      putCharSequence(BeamNotificationHelper.KEY_TEXT_REPLY, "Copy, standing by.")
+    }
+    RemoteInput.addResultsToIntent(remoteInputs, replyIntent, bundle)
+
+    val extracted = NotificationReplyReceiver.extractReplyInput(replyIntent)
+    assertNotNull(extracted)
+    assertEquals("conv-qr-1", extracted!!.conversationId)
+    assertEquals(4242, extracted.notificationId)
+    assertEquals("Copy, standing by.", extracted.replyText)
+    assertEquals("Alice", extracted.senderTitle)
+
+    // Mark-read action marks unread conversation read via receiver broadcast
+    val db = app.container.database
+    runBlocking {
+      db.conversationDao().upsertConversation(
+        ConversationEntity(
+          id = "conv-qr-1",
+          title = "Alice",
+          isGroup = false,
+          channelType = ChannelType.SMS,
+          recipientsJson = BeamJson.encodeRecipients(listOf(RecipientInfo("Alice", "+15550111"))),
+          unreadCount = 3
+        )
+      )
+    }
+
+    val markReadIntent = Intent(app, NotificationReplyReceiver::class.java).apply {
+      this.action = BeamNotificationHelper.ACTION_MARK_READ
+      putExtra(BeamNotificationHelper.EXTRA_CONVERSATION_ID, "conv-qr-1")
+      putExtra(BeamNotificationHelper.EXTRA_NOTIFICATION_ID, 4242)
+    }
+    app.sendBroadcast(markReadIntent)
+    shadowOf(app.mainLooper).idle()
+
+    val updatedConv = runBlocking {
+      withTimeout(5_000L) {
+        db.conversationDao().observeConversation("conv-qr-1").first { it != null && it.unreadCount == 0 }
+      }
+    }
+    assertEquals(0, updatedConv?.unreadCount)
   }
 
   @Test

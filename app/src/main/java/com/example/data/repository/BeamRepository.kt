@@ -62,7 +62,7 @@ class BeamRepository(
     private val messageDao = database.messageDao()
     private val scheduledDao = database.scheduledMessageDao()
     private val integrationDao = database.integrationConfigDao()
-    private val workManager = WorkManager.getInstance(appContext)
+    private val workManager: WorkManager by lazy { WorkManager.getInstance(appContext) }
 
     val onboardingDismissed: Flow<Boolean> = preferences.onboardingDismissed
     val soundEffectsEnabled: Flow<Boolean> = preferences.soundEffectsEnabled
@@ -105,6 +105,17 @@ class BeamRepository(
     suspend fun setNotificationVibrate(enabled: Boolean) {
         BeamNotificationHelper.vibrateEnabled = enabled
         preferences.setNotificationVibrate(enabled)
+    }
+
+    suspend fun setNotificationQuickReplyEnabled(enabled: Boolean) {
+        BeamNotificationHelper.quickReplyEnabled = enabled
+        preferences.setNotificationQuickReplyEnabled(enabled)
+    }
+
+    suspend fun setNotificationRingtone(uri: String?, title: String) {
+        BeamNotificationHelper.customRingtoneUri = uri?.takeIf { it.isNotBlank() }
+        BeamNotificationHelper.ensureChannel(appContext)
+        preferences.setNotificationRingtone(uri, title)
     }
 
     fun triggerTestNotification(): Boolean = BeamNotificationHelper.showTestNotification(appContext)

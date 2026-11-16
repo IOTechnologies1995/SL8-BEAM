@@ -118,6 +118,11 @@
             android:name=".receiver.SmsStatusReceiver"
             android:exported="false" />
 
+        <!-- Notification Inline Quick Reply & Mark Read Receiver -->
+        <receiver
+            android:name=".receiver.NotificationReplyReceiver"
+            android:exported="false" />
+
         <!-- Default SMS App: Quick Respond-Via-Message Service -->
         <service
             android:name=".receiver.HeadlessSmsSendService"

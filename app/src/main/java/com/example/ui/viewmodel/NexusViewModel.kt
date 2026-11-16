@@ -159,9 +159,9 @@ class NexusViewModel(
         viewModelScope.launch {
             repository.setToneStyle(style)
             if (style != BeamToneStyle.SILENT) {
-                repository.playSendSound()
+                repository.playReceiveSound()
             }
-            _statusBanner.value = "Tone style: ${style.label}"
+            _statusBanner.value = "Notification & UI tone: ${style.label}"
         }
     }
 
@@ -176,11 +176,40 @@ class NexusViewModel(
         viewModelScope.launch { repository.setNotificationVibrate(enabled) }
     }
 
+    fun setNotificationQuickReplyEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setNotificationQuickReplyEnabled(enabled)
+            _statusBanner.value = if (enabled) {
+                "Inline Quick Reply enabled on notifications"
+            } else {
+                "Inline Quick Reply hidden from notifications"
+            }
+        }
+    }
+
+    fun setNotificationRingtone(uri: String?, title: String) {
+        viewModelScope.launch {
+            repository.setNotificationRingtone(uri, title)
+            _statusBanner.value = if (uri.isNullOrBlank()) {
+                "Notification alert set to BEAM Synth Chimes"
+            } else {
+                "Notification alert sound: $title"
+            }
+        }
+    }
+
     fun triggerTestNotification() {
         val posted = repository.triggerTestNotification()
         if (posted) {
-            repository.playReceiveSound()
-            _statusBanner.value = "Test notification dispatched"
+            if (com.example.worker.BeamNotificationHelper.shouldPlaySynthOnIncomingNotification()) {
+                repository.playReceiveSound()
+            }
+            val quickReplyHint = if (uiState.value.customization.notificationQuickReplyEnabled) {
+                " — pull down to test Quick Reply"
+            } else {
+                ""
+            }
+            _statusBanner.value = "Test notification dispatched$quickReplyHint"
         } else {
             repository.playErrorSound()
             _statusBanner.value = "Grant Notification permission under Bridges first"

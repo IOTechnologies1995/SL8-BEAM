@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -182,10 +188,30 @@ fun NexusScreen(
         viewModel.refreshDiagnostics()
     }
 
+    val context = LocalContext.current
+
     val defaultSmsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.refreshDiagnostics()
+    }
+
+    val ringtonePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pickedUri = result.data?.let { data ->
+                IntentCompat.getParcelableExtra(data, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            }
+            if (pickedUri == null) {
+                viewModel.setNotificationRingtone(null, "BEAM Synth Chimes")
+            } else {
+                val title = runCatching {
+                    RingtoneManager.getRingtone(context, pickedUri)?.getTitle(context)
+                }.getOrNull().orEmpty().ifBlank { "Custom System Tone" }
+                viewModel.setNotificationRingtone(pickedUri.toString(), title)
+            }
+        }
     }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -604,7 +630,7 @@ fun NexusScreen(
                                     shape = chipShape,
                                     border = BorderStroke(1.dp, TealSignal.copy(alpha = 0.6f))
                                 ) {
-                                    Text("RECEIVE", color = TealSignal, style = MaterialTheme.typography.labelSmall)
+                                    Text("NOTIFY", color = TealSignal, style = MaterialTheme.typography.labelSmall)
                                 }
                                 OutlinedButton(
                                     onClick = { viewModel.testSound("error") },
@@ -671,6 +697,108 @@ fun NexusScreen(
                                                     tint = accentPrimary,
                                                     modifier = Modifier.size(18.dp)
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            CyberSurfaceCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = ObsidianSurface,
+                                borderColor = SteelHairline
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Inline Quick Reply",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = PureWhite
+                                        )
+                                        Text(
+                                            text = "Reply directly from incoming notification banners without opening BEAM",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = CoolGrey
+                                        )
+                                    }
+                                    Switch(
+                                        checked = cfg.notificationQuickReplyEnabled,
+                                        onCheckedChange = viewModel::setNotificationQuickReplyEnabled,
+                                        modifier = Modifier.testTag("customizer_quick_reply_switch"),
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = VoidBlack,
+                                            checkedTrackColor = accentPrimary
+                                        )
+                                    )
+                                }
+                            }
+
+                            CyberSurfaceCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = ObsidianSurface,
+                                borderColor = SteelHairline
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Notification Alert Audio",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = PureWhite
+                                    )
+                                    Text(
+                                        text = if (cfg.notificationRingtoneUri.isNullOrBlank()) {
+                                            "Active: BEAM Synth Chimes (${cfg.toneStyle.label})"
+                                        } else {
+                                            "Active System Tone: ${cfg.notificationRingtoneTitle}"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accentSoft
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Select BEAM Notification Tone")
+                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                                    cfg.notificationRingtoneUri?.let { existing ->
+                                                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(existing))
+                                                    }
+                                                }
+                                                ringtonePickerLauncher.launch(pickerIntent)
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("customizer_pick_system_tone_button"),
+                                            shape = chipShape,
+                                            border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.6f))
+                                        ) {
+                                            Text("PICK SYSTEM TONE", color = accentPrimary, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (!cfg.notificationRingtoneUri.isNullOrBlank()) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.setNotificationRingtone(null, "BEAM Synth Chimes") },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("customizer_reset_synth_tone_button"),
+                                                shape = chipShape,
+                                                border = BorderStroke(1.dp, TealSignal.copy(alpha = 0.6f))
+                                            ) {
+                                                Text("USE BEAM SYNTH", color = TealSignal, style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
                                     }
