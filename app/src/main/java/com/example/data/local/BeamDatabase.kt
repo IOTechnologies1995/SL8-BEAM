@@ -40,9 +40,10 @@ class BeamTypeConverters {
         ConversationEntity::class,
         MessageEntity::class,
         ScheduledMessageEntity::class,
-        IntegrationConfigEntity::class
+        IntegrationConfigEntity::class,
+        ContactLinkEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(BeamTypeConverters::class)
@@ -51,6 +52,7 @@ abstract class BeamDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun scheduledMessageDao(): ScheduledMessageDao
     abstract fun integrationConfigDao(): IntegrationConfigDao
+    abstract fun contactLinkDao(): ContactLinkDao
 
     companion object {
         @Volatile
@@ -62,6 +64,14 @@ abstract class BeamDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS contact_links (phoneKey TEXT NOT NULL PRIMARY KEY, displayName TEXT NOT NULL, rawPhone TEXT NOT NULL, updatedAt INTEGER NOT NULL)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): BeamDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -69,7 +79,7 @@ abstract class BeamDatabase : RoomDatabase() {
                     BeamDatabase::class.java,
                     "beam_nexus.db"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

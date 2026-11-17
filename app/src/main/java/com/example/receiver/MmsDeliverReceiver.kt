@@ -6,6 +6,7 @@ import android.content.Intent
 import android.provider.Telephony
 import com.example.BeamApplication
 import com.example.data.local.BeamJson
+import com.example.data.local.ContactDirectoryHelper
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MessageEntity
 import com.example.model.ChannelType
@@ -34,24 +35,42 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                 val db = app.container.database
                 val convDao = db.conversationDao()
                 val msgDao = db.messageDao()
+                val contactDao = db.contactLinkDao()
+                val senderKey = ContactDirectoryHelper.normalizePhoneKey(extractedSender)
 
                 val existingConv = convDao.getAllConversationsOnce().firstOrNull { conv ->
-                    (conv.channelType == ChannelType.MMS || conv.channelType == ChannelType.SMS) &&
+                    !conv.isGroup &&
+                        (conv.channelType == ChannelType.MMS ||
+                            conv.channelType == ChannelType.SMS ||
+                            conv.channelType == ChannelType.RCS) &&
                         conv.recipients.any {
-                            it.address.filter(Char::isDigit).takeLast(10) ==
-                                extractedSender.filter(Char::isDigit).takeLast(10)
+                            ContactDirectoryHelper.normalizePhoneKey(it.address) == senderKey
                         }
                 }
+                val existingCandidateName = existingConv?.recipients
+                    ?.firstOrNull { ContactDirectoryHelper.normalizePhoneKey(it.address) == senderKey }
+                    ?.name
+                    ?.takeIf { ContactDirectoryHelper.isMeaningfulContactName(it, extractedSender) }
+                    ?: existingConv?.title?.takeIf {
+                        !existingConv.isGroup && ContactDirectoryHelper.isMeaningfulContactName(it, extractedSender)
+                    }
+                val resolvedName = ContactDirectoryHelper.resolveAndCacheContactName(
+                    context = context,
+                    contactLinkDao = contactDao,
+                    address = extractedSender,
+                    preferredName = existingCandidateName
+                )
+
                 val convId = existingConv?.id ?: UUID.randomUUID().toString()
                 if (existingConv == null) {
                     convDao.upsertConversation(
                         ConversationEntity(
                             id = convId,
-                            title = extractedSender,
+                            title = resolvedName,
                             isGroup = false,
                             channelType = ChannelType.MMS,
                             recipientsJson = BeamJson.encodeRecipients(
-                                listOf(RecipientInfo(extractedSender, extractedSender))
+                                listOf(RecipientInfo(resolvedName, extractedSender))
                             ),
                             lastMessagePreview = previewText,
                             lastMessageTimestamp = now,
@@ -59,6 +78,19 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                         )
                     )
                 } else {
+                    if (ContactDirectoryHelper.isMeaningfulContactName(resolvedName, extractedSender) &&
+                        !ContactDirectoryHelper.isMeaningfulContactName(existingConv.title, extractedSender)
+                    ) {
+                        convDao.updateTitleAndRecipients(
+                            conversationId = convId,
+                            title = resolvedName,
+                            recipientsJson = BeamJson.encodeRecipients(
+                                listOf(RecipientInfo(resolvedName, extractedSender))
+                            ),
+                            isGroup = false
+                        )
+                        msgDao.updateIncomingSenderName(convId, resolvedName)
+                    }
                     convDao.updateIncomingLastMessage(convId, previewText, now)
                 }
 
@@ -66,10 +98,10 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                     MessageEntity(
                         id = UUID.randomUUID().toString(),
                         conversationId = convId,
-                        senderName = extractedSender,
+                        senderName = resolvedName,
                         isFromMe = false,
                         body = previewText,
-                        channelType = ChannelType.MMS,
+                        channelType = existingConv?.channelType ?: ChannelType.MMS,
                         timestamp = now,
                         status = MessageDeliveryStatus.DELIVERED
                     )
@@ -80,7 +112,7 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                 BeamNotificationHelper.showIncomingMessageNotification(
                     context = context,
                     notificationId = convId.hashCode(),
-                    title = "MMS • $extractedSender",
+                    title = "MMS • $resolvedName",
                     body = previewText,
                     conversationId = convId
                 )

@@ -875,6 +875,7 @@ fun NexusScreen(
                             TelemetryRow("Default SMS Role", if (diag.isDefaultSmsApp) "BEAM (ACTIVE)" else (diag.defaultSmsPackage ?: "Not set"), diag.isDefaultSmsApp)
                             TelemetryRow("Carrier RCS Flag", if (diag.rcsCarrierSupported) "SUPPORTED" else "SMS/MMS FALLBACK", diag.rcsCarrierSupported)
                             TelemetryRow("SMS Permissions", if (perm.allCoreSmsGranted) "GRANTED" else "ACTION REQUIRED", perm.allCoreSmsGranted)
+                            TelemetryRow("Contacts Directory", if (perm.readContactsGranted) "SYNCED" else "LOCAL CACHE", perm.readContactsGranted)
                             TelemetryRow("Notifications", if (perm.notificationsGranted) "GRANTED" else "ACTION REQUIRED", perm.notificationsGranted)
 
                             Spacer(Modifier.height(4.dp))
@@ -941,12 +942,12 @@ fun NexusScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Route RCS via Google Messages",
+                                            text = "Optional Google Messages Handoff",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = PureWhite
                                         )
                                         Text(
-                                            text = "Recommended for full Jibe RCS delivery. When disabled, plain text uses Carrier SMS fallback.",
+                                            text = "Off (default): stays inside BEAM using carrier SMS/MMS. On: opens Google Messages when sending RCS.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = CoolGrey
                                         )

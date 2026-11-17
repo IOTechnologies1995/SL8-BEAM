@@ -138,8 +138,22 @@ class InboxViewModel(
         initialValue = InboxUiState(permissionStatus = repository.getPermissionStatus())
     )
 
+    init {
+        if (_permissionStatus.value.readContactsGranted) {
+            viewModelScope.launch {
+                repository.relinkAllContactNames()
+            }
+        }
+    }
+
     fun refreshPermissionStatus() {
-        _permissionStatus.value = repository.getPermissionStatus()
+        val status = repository.getPermissionStatus()
+        _permissionStatus.value = status
+        if (status.readContactsGranted) {
+            viewModelScope.launch {
+                repository.relinkAllContactNames()
+            }
+        }
     }
 
     fun buildDefaultSmsIntent(): Intent = repository.buildDefaultSmsIntent()
@@ -223,8 +237,15 @@ class InboxViewModel(
         _selectedFilter.value = filter
     }
 
-    fun resolveContactFromUri(uri: Uri): RecipientInfo? =
-        repository.resolveContactFromUri(uri)
+    fun resolveContactFromUri(uri: Uri): RecipientInfo? {
+        val resolved = repository.resolveContactFromUri(uri)
+        if (resolved != null) {
+            viewModelScope.launch {
+                repository.saveContactLink(resolved)
+            }
+        }
+        return resolved
+    }
 
     fun createConversation(
         title: String,

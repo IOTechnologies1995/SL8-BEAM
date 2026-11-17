@@ -230,7 +230,7 @@ fun NewConversationSheet(
                                     color = PureWhite
                                 )
                                 Text(
-                                    text = "High-res media, group metadata, carrier & Google Messages handoff",
+                                    text = "High-res attachments & direct carrier delivery inside BEAM",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = CoolGrey
                                 )

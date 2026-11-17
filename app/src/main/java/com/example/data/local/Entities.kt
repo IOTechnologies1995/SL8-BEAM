@@ -123,3 +123,11 @@ data class IntegrationConfigEntity(
     val lastStatusText: String = "Not configured",
     val lastVerifiedAt: Long? = null
 )
+
+@Entity(tableName = "contact_links")
+data class ContactLinkEntity(
+    @PrimaryKey val phoneKey: String,
+    val displayName: String,
+    val rawPhone: String,
+    val updatedAt: Long = System.currentTimeMillis()
+)

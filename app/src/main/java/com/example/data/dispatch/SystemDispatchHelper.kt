@@ -16,10 +16,14 @@ import android.telephony.CarrierConfigManager
 import android.telephony.TelephonyManager
 import android.webkit.MimeTypeMap
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.model.AttachmentItem
 import com.example.model.CarrierRcsDiagnostics
 import com.example.model.ChannelType
 import com.example.model.RecipientInfo
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 
 object SystemDispatchHelper {
 
@@ -272,10 +276,18 @@ object SystemDispatchHelper {
 
     fun openAttachment(context: Context, item: AttachmentItem): Result<Unit> = runCatching {
         val uri = Uri.parse(item.uriString)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, item.mimeType.ifBlank { "*/*" })
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val isWeb = uri.scheme.equals("http", ignoreCase = true) ||
+            uri.scheme.equals("https", ignoreCase = true)
+        val intent = if (isWeb) {
+            Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, item.mimeType.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
         val chooser = Intent.createChooser(intent, item.displayName).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -331,12 +343,14 @@ object SystemDispatchHelper {
         }
         var displayName = "attachment"
         var sizeBytes = 0L
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (nameIdx >= 0) displayName = cursor.getString(nameIdx) ?: displayName
-                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx) ?: displayName
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+                }
             }
         }
         val detectedMime = context.contentResolver.getType(uri)
@@ -344,16 +358,64 @@ object SystemDispatchHelper {
                 .getMimeTypeFromExtension(displayName.substringAfterLast('.', "").lowercase())
             ?: "application/octet-stream"
 
+        // Copy picked content into app-internal filesDir so temporary Photo Picker URIs stay
+        // permanently readable for Coil image previews, MMS encoding, and re-opening after restarts.
+        val cachedUriAndSize = cacheUriToAppStorage(context, uri, displayName, detectedMime)
+        val finalUriString = cachedUriAndSize?.first ?: uri.toString()
+        val finalSize = cachedUriAndSize?.second?.takeIf { it > 0L } ?: sizeBytes
+
         return AttachmentItem(
-            uriString = uri.toString(),
+            uriString = finalUriString,
             displayName = displayName,
             mimeType = detectedMime,
-            sizeBytes = sizeBytes
+            sizeBytes = finalSize
         )
     }
 
+    private fun cacheUriToAppStorage(
+        context: Context,
+        sourceUri: Uri,
+        displayName: String,
+        mimeType: String
+    ): Pair<String, Long>? = runCatching {
+        val cacheDir = File(context.filesDir, "beam_attachments").apply { mkdirs() }
+        val sanitized = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "media" }
+        val ext = if (sanitized.contains('.')) {
+            ""
+        } else {
+            val guessed = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
+            if (!guessed.isNullOrBlank()) ".$guessed" else ""
+        }
+        val destFile = File(cacheDir, "${UUID.randomUUID()}_$sanitized$ext")
+        val copied = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            FileOutputStream(destFile).use { output ->
+                val buffer = ByteArray(8192)
+                var total = 0L
+                val maxBytes = 20L * 1024L * 1024L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) break
+                    output.write(buffer, 0, read)
+                }
+                total
+            }
+        } ?: 0L
+        if (copied <= 0L || !destFile.exists() || destFile.length() <= 0L) {
+            runCatching { destFile.delete() }
+            return null
+        }
+        val providerUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            destFile
+        )
+        providerUri.toString() to destFile.length()
+    }.getOrNull()
+
     fun resolveContactFromUri(context: Context, contactUri: Uri): RecipientInfo? {
-        return runCatching {
+        val direct = runCatching {
             context.contentResolver.query(
                 contactUri,
                 arrayOf(
@@ -367,10 +429,55 @@ object SystemDispatchHelper {
                 if (cursor.moveToFirst()) {
                     val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                     val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
-                    val num = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().trim() else ""
+                    val num = if (numIdx >= 0) cursor.getString(numIdx).orEmpty().trim() else ""
                     if (num.isNotBlank()) {
-                        RecipientInfo(name = name.ifBlank { num }, address = num.trim())
+                        RecipientInfo(name = name.ifBlank { num }, address = num)
+                    } else null
+                } else null
+            }
+        }.getOrNull()
+        if (direct != null) return direct
+
+        // Fallback if OEM picker returned a ContactsContract.Contacts lookup URI instead of Phone URI
+        return runCatching {
+            var contactId: String? = null
+            var displayName = ""
+            context.contentResolver.query(
+                contactUri,
+                arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+                    val nameIdx = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+                    if (idIdx >= 0) contactId = cursor.getString(idIdx)
+                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx).orEmpty().trim()
+                }
+            }
+            val id = contactId ?: return@runCatching null
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                arrayOf(id),
+                null
+            )?.use { phoneCursor ->
+                if (phoneCursor.moveToFirst()) {
+                    val pNameIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                    val pNumIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    val pName = if (pNameIdx >= 0) phoneCursor.getString(pNameIdx).orEmpty().trim() else ""
+                    val pNum = if (pNumIdx >= 0) phoneCursor.getString(pNumIdx).orEmpty().trim() else ""
+                    if (pNum.isNotBlank()) {
+                        RecipientInfo(
+                            name = pName.ifBlank { displayName }.ifBlank { pNum },
+                            address = pNum
+                        )
                     } else null
                 } else null
             }

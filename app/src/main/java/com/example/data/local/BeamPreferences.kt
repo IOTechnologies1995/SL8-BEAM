@@ -21,7 +21,7 @@ class BeamPreferences(private val context: Context) {
     private object Keys {
         val ONBOARDING_DISMISSED = booleanPreferencesKey("onboarding_dismissed")
         val SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
-        val ROUTE_RCS_VIA_GOOGLE_MESSAGES = booleanPreferencesKey("route_rcs_via_google_messages")
+        val ROUTE_RCS_VIA_GOOGLE_MESSAGES = booleanPreferencesKey("external_rcs_handoff_v2")
         val ACCENT_PRESET = stringPreferencesKey("custom_accent_preset")
         val SHAPE_STYLE = stringPreferencesKey("custom_shape_style")
         val UI_DENSITY = stringPreferencesKey("custom_ui_density")

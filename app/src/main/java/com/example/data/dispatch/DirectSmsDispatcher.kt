@@ -7,17 +7,22 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
+import android.webkit.MimeTypeMap
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.model.AttachmentItem
 import com.example.model.ChannelType
 import com.example.model.RecipientInfo
 import com.example.receiver.SmsStatusReceiver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 data class DeviceSmsRecord(
@@ -25,6 +30,16 @@ data class DeviceSmsRecord(
     val threadId: Long,
     val address: String,
     val body: String,
+    val timestamp: Long,
+    val isFromMe: Boolean
+)
+
+data class DeviceMmsRecord(
+    val systemId: String,
+    val threadId: Long,
+    val address: String,
+    val body: String,
+    val attachments: List<AttachmentItem>,
     val timestamp: Long,
     val isFromMe: Boolean
 )
@@ -120,6 +135,62 @@ object DirectSmsDispatcher {
         }
     }
 
+    suspend fun sendDirectMms(
+        context: Context,
+        messageId: String,
+        recipients: List<RecipientInfo>,
+        body: String,
+        attachments: List<AttachmentItem>
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(
+                ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) ==
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                "SEND_SMS permission is required to transmit carrier MMS inside BEAM."
+            }
+            require(context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
+                "Cellular telephony hardware is unavailable for MMS."
+            }
+            val cleanNumbers = recipients.mapNotNull { rec ->
+                normalizeDestinationAddress(rec.address).takeIf { it.isNotBlank() }
+            }.distinct()
+            require(cleanNumbers.isNotEmpty()) { "Add at least one valid recipient phone number." }
+            require(attachments.isNotEmpty() || body.isNotBlank()) {
+                "Message text or media attachment is required."
+            }
+
+            val pduUri = MmsPduBuilder.writeSendReqPduToFile(
+                context = context,
+                messageId = messageId,
+                recipients = recipients,
+                body = body,
+                attachments = attachments
+            ).getOrThrow()
+
+            val sentIntent = buildStatusPendingIntent(
+                context = context,
+                action = SmsStatusReceiver.ACTION_MMS_SENT,
+                messageId = messageId,
+                address = cleanNumbers.first(),
+                body = body,
+                retryCount = 0
+            )
+            getSmsManager(context).sendMultimediaMessage(
+                context,
+                pduUri,
+                null,
+                null,
+                sentIntent
+            )
+            if (cleanNumbers.size > 1) {
+                "Transmitted MMS to ${cleanNumbers.size} recipients inside BEAM"
+            } else {
+                "Transmitted MMS directly via carrier radio"
+            }
+        }
+    }
+
     suspend fun sendDirectMmsOrFallback(
         context: Context,
         messageId: String,
@@ -128,28 +199,10 @@ object DirectSmsDispatcher {
         body: String,
         attachments: List<AttachmentItem>
     ): Result<String> = withContext(Dispatchers.IO) {
-        if (attachments.isEmpty() &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) ==
-            PackageManager.PERMISSION_GRANTED &&
-            context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
-        ) {
-            return@withContext sendDirectSms(context, messageId, recipients, body)
-        }
-
-        runCatching {
-            val cleanNumbers = recipients.mapNotNull { rec ->
-                normalizeDestinationAddress(rec.address).takeIf { it.isNotBlank() }
-            }.distinct()
-            require(cleanNumbers.isNotEmpty()) { "Add at least one recipient phone number." }
-
-            SystemDispatchHelper.dispatchSystemMessaging(
-                context = context,
-                channelType = channelType,
-                recipients = recipients,
-                body = body,
-                attachments = attachments,
-                preferGoogleMessages = channelType == ChannelType.RCS
-            ).getOrThrow()
+        if (attachments.isEmpty()) {
+            sendDirectSms(context, messageId, recipients, body)
+        } else {
+            sendDirectMms(context, messageId, recipients, body, attachments)
         }
     }
 
@@ -244,6 +297,175 @@ object DirectSmsDispatcher {
                 records.reversed()
             }
         }
+
+    suspend fun readRecentDeviceMms(
+        context: Context,
+        limit: Int = 25,
+        isAlreadyImported: suspend (String) -> Boolean = { false }
+    ): Result<List<DeviceMmsRecord>> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                "READ_SMS permission is required to sync device MMS media."
+            }
+            val records = mutableListOf<DeviceMmsRecord>()
+            val projection = arrayOf(
+                Telephony.Mms._ID,
+                Telephony.Mms.THREAD_ID,
+                Telephony.Mms.DATE,
+                Telephony.Mms.MESSAGE_BOX
+            )
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${Telephony.Mms.DATE} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(Telephony.Mms._ID)
+                val threadIdx = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
+                val dateIdx = cursor.getColumnIndex(Telephony.Mms.DATE)
+                val boxIdx = cursor.getColumnIndex(Telephony.Mms.MESSAGE_BOX)
+
+                while (cursor.moveToNext() && records.size < limit) {
+                    val mmsId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else ""
+                    if (mmsId.isBlank()) continue
+                    val systemId = "sys-mms-$mmsId"
+                    if (isAlreadyImported(systemId)) continue
+
+                    val threadId = if (threadIdx >= 0) cursor.getLong(threadIdx) else 0L
+                    val rawDate = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                    val timestamp = if (rawDate in 1L..9_999_999_999L) rawDate * 1000L else rawDate
+                    val msgBox = if (boxIdx >= 0) cursor.getInt(boxIdx) else Telephony.Mms.MESSAGE_BOX_INBOX
+                    val isFromMe = msgBox == Telephony.Mms.MESSAGE_BOX_SENT ||
+                        msgBox == Telephony.Mms.MESSAGE_BOX_OUTBOX
+
+                    val address = readMmsPeerAddress(context, mmsId, isFromMe).orEmpty()
+                    if (address.isBlank()) continue
+
+                    val (textBody, attachments) = readMmsParts(context, mmsId)
+                    if (textBody.isBlank() && attachments.isEmpty()) continue
+
+                    records.add(
+                        DeviceMmsRecord(
+                            systemId = systemId,
+                            threadId = threadId,
+                            address = address,
+                            body = textBody,
+                            attachments = attachments,
+                            timestamp = if (timestamp > 0L) timestamp else System.currentTimeMillis(),
+                            isFromMe = isFromMe
+                        )
+                    )
+                }
+            }
+            records.reversed()
+        }
+    }
+
+    private fun readMmsPeerAddress(context: Context, mmsId: String, isFromMe: Boolean): String? = runCatching {
+        // PduHeaders.FROM = 0x89 (137), PduHeaders.TO = 0x97 (151)
+        val targetType = if (isFromMe) 151 else 137
+        val uri = Uri.parse("content://mms/$mmsId/addr")
+        var fallbackAddr: String? = null
+        context.contentResolver.query(
+            uri,
+            arrayOf("address", "type"),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val addrIdx = cursor.getColumnIndex("address")
+            val typeIdx = cursor.getColumnIndex("type")
+            while (cursor.moveToNext()) {
+                val addr = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty().trim() else ""
+                val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else 0
+                if (addr.isBlank() || addr.equals("insert-address-token", ignoreCase = true)) continue
+                if (type == targetType) return@runCatching addr
+                if (fallbackAddr == null) fallbackAddr = addr
+            }
+        }
+        fallbackAddr
+    }.getOrNull()
+
+    private fun readMmsParts(context: Context, mmsId: String): Pair<String, List<AttachmentItem>> {
+        val textParts = mutableListOf<String>()
+        val attachments = mutableListOf<AttachmentItem>()
+        runCatching {
+            val partUri = Uri.parse("content://mms/part")
+            context.contentResolver.query(
+                partUri,
+                arrayOf("_id", "ct", "name", "cl", "text"),
+                "mid = ?",
+                arrayOf(mmsId),
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex("_id")
+                val ctIdx = cursor.getColumnIndex("ct")
+                val nameIdx = cursor.getColumnIndex("name")
+                val clIdx = cursor.getColumnIndex("cl")
+                val textIdx = cursor.getColumnIndex("text")
+                while (cursor.moveToNext()) {
+                    val partId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else continue
+                    val ct = if (ctIdx >= 0) cursor.getString(ctIdx).orEmpty().lowercase() else ""
+                    val rawName = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
+                        ?: (if (clIdx >= 0) cursor.getString(clIdx) else null)
+                        ?: "mms_$partId"
+                    when {
+                        ct == "text/plain" -> {
+                            val inlineText = if (textIdx >= 0) cursor.getString(textIdx).orEmpty() else ""
+                            val resolvedText = inlineText.ifBlank {
+                                runCatching {
+                                    context.contentResolver.openInputStream(Uri.parse("content://mms/part/$partId"))
+                                        ?.bufferedReader()
+                                        ?.use { it.readText() }
+                                }.getOrNull().orEmpty()
+                            }.trim()
+                            if (resolvedText.isNotBlank()) textParts.add(resolvedText)
+                        }
+                        ct.startsWith("image/") || ct.startsWith("video/") || ct.startsWith("audio/") -> {
+                            val cached = cacheMmsPartToAppStorage(context, mmsId, partId, rawName, ct)
+                            if (cached != null) attachments.add(cached)
+                        }
+                    }
+                }
+            }
+        }
+        return textParts.joinToString("\n") to attachments
+    }
+
+    private fun cacheMmsPartToAppStorage(
+        context: Context,
+        mmsId: String,
+        partId: String,
+        rawName: String,
+        mimeType: String
+    ): AttachmentItem? = runCatching {
+        val dir = File(context.filesDir, "beam_attachments").apply { mkdirs() }
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)?.let { ".$it" } ?: ""
+        val sanitized = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "mms_$partId" }
+        val fileName = if (sanitized.contains('.')) sanitized else "$sanitized$ext"
+        val destFile = File(dir, "mms_${mmsId}_${partId}_$fileName")
+        if (!destFile.exists() || destFile.length() == 0L) {
+            val partContentUri = Uri.parse("content://mms/part/$partId")
+            val copied = context.contentResolver.openInputStream(partContentUri)?.use { input ->
+                FileOutputStream(destFile).use { output -> input.copyTo(output) }
+            } ?: 0L
+            if (copied <= 0L) {
+                runCatching { destFile.delete() }
+                return null
+            }
+        }
+        val providerUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", destFile)
+        AttachmentItem(
+            uriString = providerUri.toString(),
+            displayName = rawName,
+            mimeType = mimeType,
+            sizeBytes = destFile.length()
+        )
+    }.getOrNull()
 
     fun normalizeDestinationAddress(raw: String): String {
         val trimmed = raw.trim()

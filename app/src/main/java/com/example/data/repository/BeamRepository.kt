@@ -14,6 +14,7 @@ import com.example.data.dispatch.SystemDispatchHelper
 import com.example.data.local.BeamDatabase
 import com.example.data.local.BeamJson
 import com.example.data.local.BeamPreferences
+import com.example.data.local.ContactDirectoryHelper
 import com.example.data.local.ConversationEntity
 import com.example.data.local.IntegrationConfigEntity
 import com.example.data.local.MessageEntity
@@ -62,6 +63,7 @@ class BeamRepository(
     private val messageDao = database.messageDao()
     private val scheduledDao = database.scheduledMessageDao()
     private val integrationDao = database.integrationConfigDao()
+    private val contactLinkDao = database.contactLinkDao()
     private val workManager: WorkManager by lazy { WorkManager.getInstance(appContext) }
 
     val onboardingDismissed: Flow<Boolean> = preferences.onboardingDismissed
@@ -166,20 +168,90 @@ class BeamRepository(
     fun openDefaultAppsSettings(): Result<Unit> =
         SystemDispatchHelper.openDefaultAppsSettings(appContext)
 
+    suspend fun saveContactLink(info: RecipientInfo) {
+        if (ContactDirectoryHelper.isMeaningfulContactName(info.name, info.address)) {
+            ContactDirectoryHelper.rememberContactLink(contactLinkDao, info.address, info.name)
+            relinkAllContactNames()
+        }
+    }
+
+    suspend fun relinkAllContactNames() {
+        val conversations = conversationDao.getAllConversationsOnce()
+        conversations.forEach { conv ->
+            val isCarrierThread = conv.channelType == ChannelType.SMS ||
+                conv.channelType == ChannelType.MMS ||
+                conv.channelType == ChannelType.RCS
+            if (!isCarrierThread) return@forEach
+
+            val currentRecipients = conv.recipients
+            if (currentRecipients.isEmpty()) return@forEach
+
+            var recipientsChanged = false
+            val resolvedRecipients = currentRecipients.map { rec ->
+                val resolvedName = ContactDirectoryHelper.resolveAndCacheContactName(
+                    context = appContext,
+                    contactLinkDao = contactLinkDao,
+                    address = rec.address,
+                    preferredName = rec.name
+                )
+                if (resolvedName != rec.name) {
+                    recipientsChanged = true
+                    rec.copy(name = resolvedName)
+                } else {
+                    rec
+                }
+            }
+
+            if (!conv.isGroup && resolvedRecipients.size == 1) {
+                val peer = resolvedRecipients.first()
+                val titleNeedsUpgrade = !ContactDirectoryHelper.isMeaningfulContactName(conv.title, peer.address) &&
+                    ContactDirectoryHelper.isMeaningfulContactName(peer.name, peer.address)
+                if (recipientsChanged || titleNeedsUpgrade) {
+                    val newTitle = if (titleNeedsUpgrade) peer.name else conv.title
+                    conversationDao.updateTitleAndRecipients(
+                        conversationId = conv.id,
+                        title = newTitle,
+                        recipientsJson = BeamJson.encodeRecipients(resolvedRecipients),
+                        isGroup = false
+                    )
+                    if (ContactDirectoryHelper.isMeaningfulContactName(peer.name, peer.address)) {
+                        messageDao.updateIncomingSenderName(conv.id, peer.name)
+                    }
+                }
+            } else if (recipientsChanged) {
+                conversationDao.updateRecipients(
+                    conversationId = conv.id,
+                    recipientsJson = BeamJson.encodeRecipients(resolvedRecipients),
+                    isGroup = resolvedRecipients.size > 1
+                )
+            }
+        }
+    }
+
     suspend fun createOrFindExternalConversation(
         channelType: ChannelType,
         recipientAddress: String
     ): String {
         val clean = recipientAddress.trim()
+        val key = ContactDirectoryHelper.normalizePhoneKey(clean)
         val existing = conversationDao.getAllConversationsOnce().firstOrNull { conv ->
-            conv.channelType == channelType &&
-                conv.recipients.any { it.address.equals(clean, ignoreCase = true) }
+            !conv.isGroup &&
+                conv.channelType == channelType &&
+                conv.recipients.any {
+                    it.address.equals(clean, ignoreCase = true) ||
+                        (key.isNotBlank() && ContactDirectoryHelper.normalizePhoneKey(it.address) == key)
+                }
         }
         if (existing != null) return existing.id
+        val resolvedName = ContactDirectoryHelper.resolveAndCacheContactName(
+            context = appContext,
+            contactLinkDao = contactLinkDao,
+            address = clean
+        )
         val created = createConversation(
-            title = clean,
+            title = resolvedName,
             channelType = channelType,
-            recipients = listOf(RecipientInfo(name = clean, address = clean))
+            recipients = listOf(RecipientInfo(name = resolvedName, address = clean))
         )
         return created.id
     }
@@ -192,10 +264,58 @@ class BeamRepository(
         subject: String = "",
         rcsEnabled: Boolean = channelType == ChannelType.RCS
     ): ConversationEntity {
+        val resolvedRecipients = recipients.map { rec ->
+            val resolvedName = ContactDirectoryHelper.resolveAndCacheContactName(
+                context = appContext,
+                contactLinkDao = contactLinkDao,
+                address = rec.address,
+                preferredName = rec.name
+            )
+            rec.copy(name = resolvedName)
+        }
+
+        val isCarrierChannel = channelType == ChannelType.SMS ||
+            channelType == ChannelType.MMS ||
+            channelType == ChannelType.RCS
+        if (isCarrierChannel && resolvedRecipients.size == 1) {
+            val single = resolvedRecipients.first()
+            val singleKey = ContactDirectoryHelper.normalizePhoneKey(single.address)
+            val existingCarrier = conversationDao.getAllConversationsOnce().firstOrNull { conv ->
+                !conv.isGroup &&
+                    (conv.channelType == ChannelType.SMS ||
+                        conv.channelType == ChannelType.MMS ||
+                        conv.channelType == ChannelType.RCS) &&
+                    conv.recipients.any { ContactDirectoryHelper.normalizePhoneKey(it.address) == singleKey }
+            }
+            if (existingCarrier != null) {
+                val mergedTitle = when {
+                    title.isNotBlank() && ContactDirectoryHelper.isMeaningfulContactName(title, single.address) -> title.trim()
+                    ContactDirectoryHelper.isMeaningfulContactName(single.name, single.address) -> single.name
+                    ContactDirectoryHelper.isMeaningfulContactName(existingCarrier.title, single.address) -> existingCarrier.title
+                    else -> single.address
+                }
+                val mergedRecipients = listOf(single.copy(name = mergedTitle))
+                if (ContactDirectoryHelper.isMeaningfulContactName(mergedTitle, single.address)) {
+                    ContactDirectoryHelper.rememberContactLink(contactLinkDao, single.address, mergedTitle)
+                }
+                val updated = existingCarrier.copy(
+                    title = mergedTitle,
+                    channelType = channelType,
+                    recipientsJson = BeamJson.encodeRecipients(mergedRecipients),
+                    rcsCapabilitiesActive = rcsEnabled || existingCarrier.rcsCapabilitiesActive || channelType == ChannelType.RCS
+                )
+                conversationDao.upsertConversation(updated)
+                if (ContactDirectoryHelper.isMeaningfulContactName(mergedTitle, single.address)) {
+                    messageDao.updateIncomingSenderName(existingCarrier.id, mergedTitle)
+                }
+                return updated
+            }
+        }
+
         val cleanTitle = title.trim().ifBlank {
             when {
-                recipients.size > 1 -> recipients.joinToString(", ") { it.name.ifBlank { it.address } }
-                recipients.size == 1 -> recipients.first().let { it.name.ifBlank { it.address } }
+                resolvedRecipients.size > 1 -> resolvedRecipients.joinToString(", ") { it.name.ifBlank { it.address } }
+                resolvedRecipients.size == 1 -> resolvedRecipients.first().let { it.name.ifBlank { it.address } }
                 externalTargetId.isNotBlank() -> externalTargetId
                 else -> "${channelType.displayName} Channel"
             }
@@ -203,9 +323,9 @@ class BeamRepository(
         val entity = ConversationEntity(
             id = UUID.randomUUID().toString(),
             title = cleanTitle,
-            isGroup = recipients.size > 1,
+            isGroup = resolvedRecipients.size > 1,
             channelType = channelType,
-            recipientsJson = BeamJson.encodeRecipients(recipients),
+            recipientsJson = BeamJson.encodeRecipients(resolvedRecipients),
             externalTargetId = externalTargetId.trim(),
             subject = subject.trim(),
             lastMessagePreview = "Channel initialized • ${channelType.protocolTag}",
@@ -227,11 +347,55 @@ class BeamRepository(
     }
 
     suspend fun updateConversationRecipients(conversationId: String, recipients: List<RecipientInfo>) {
-        conversationDao.updateRecipients(
-            conversationId = conversationId,
-            recipientsJson = BeamJson.encodeRecipients(recipients),
-            isGroup = recipients.size > 1
-        )
+        val resolvedRecipients = recipients.map { rec ->
+            val resolvedName = ContactDirectoryHelper.resolveAndCacheContactName(
+                context = appContext,
+                contactLinkDao = contactLinkDao,
+                address = rec.address,
+                preferredName = rec.name
+            )
+            rec.copy(name = resolvedName)
+        }
+        val existing = conversationDao.getConversationById(conversationId)
+        val isGroup = resolvedRecipients.size > 1
+        val newTitle = when {
+            resolvedRecipients.size == 1 -> {
+                val single = resolvedRecipients.first()
+                if (ContactDirectoryHelper.isMeaningfulContactName(single.name, single.address)) {
+                    single.name
+                } else {
+                    existing?.title?.takeIf { it.isNotBlank() } ?: single.address
+                }
+            }
+            resolvedRecipients.size > 1 && existing != null &&
+                (existing.recipients.none { ContactDirectoryHelper.isMeaningfulContactName(existing.title, it.address) } ||
+                    existing.title.contains(",")) -> {
+                resolvedRecipients.joinToString(", ") { it.name.ifBlank { it.address } }
+            }
+            else -> existing?.title.orEmpty()
+        }
+
+        if (newTitle.isNotBlank()) {
+            conversationDao.updateTitleAndRecipients(
+                conversationId = conversationId,
+                title = newTitle,
+                recipientsJson = BeamJson.encodeRecipients(resolvedRecipients),
+                isGroup = isGroup
+            )
+        } else {
+            conversationDao.updateRecipients(
+                conversationId = conversationId,
+                recipientsJson = BeamJson.encodeRecipients(resolvedRecipients),
+                isGroup = isGroup
+            )
+        }
+
+        if (!isGroup && resolvedRecipients.size == 1) {
+            val single = resolvedRecipients.first()
+            if (ContactDirectoryHelper.isMeaningfulContactName(single.name, single.address)) {
+                messageDao.updateIncomingSenderName(conversationId, single.name)
+            }
+        }
     }
 
     suspend fun togglePinConversation(conversationId: String, currentPinned: Boolean) {
@@ -335,15 +499,8 @@ class BeamRepository(
                 )
                 if (mmsRes.isSuccess) {
                     val statusMsg = mmsRes.getOrThrow()
-                    val isDirectSms = statusMsg.startsWith("Transmitted", ignoreCase = true)
-                    val finalStatus = if (isDirectSms) {
-                        MessageDeliveryStatus.SENDING
-                    } else {
-                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.HANDED_TO_SYSTEM, "")
-                        MessageDeliveryStatus.HANDED_TO_SYSTEM
-                    }
                     conversationDao.updateLastMessage(conversation.id, preview, now)
-                    Result.success(DispatchOutcome(statusMsg, pendingMsg.copy(status = finalStatus)))
+                    Result.success(DispatchOutcome(statusMsg, pendingMsg))
                 } else {
                     val reason = mmsRes.exceptionOrNull()?.message ?: "MMS dispatch failed"
                     messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, reason)
@@ -353,7 +510,7 @@ class BeamRepository(
 
             ChannelType.RCS -> {
                 val routeViaGoogle = preferences.routeRcsViaGoogleMessages.first()
-                if (routeViaGoogle || attachments.isNotEmpty()) {
+                if (routeViaGoogle) {
                     SystemDispatchHelper.dispatchSystemMessaging(
                         context = appContext,
                         channelType = ChannelType.RCS,
@@ -385,28 +542,38 @@ class BeamRepository(
                         isFromMe = true,
                         body = trimmedBody,
                         channelType = ChannelType.RCS,
-                        attachmentsJson = "[]",
+                        attachmentsJson = BeamJson.encodeAttachments(attachments),
                         timestamp = now,
                         status = MessageDeliveryStatus.SENDING
                     )
                     messageDao.insertMessage(pendingMsg)
 
-                    val rcsRes = DirectSmsDispatcher.sendDirectSms(
-                        context = appContext,
-                        messageId = messageId,
-                        recipients = carrierRecipients,
-                        body = trimmedBody
-                    )
-                    if (rcsRes.isSuccess) {
-                        conversationDao.updateLastMessage(conversation.id, preview, now)
-                        Result.success(
-                            DispatchOutcome(
-                                "Transmitted via Carrier SMS (RCS fallback)",
-                                pendingMsg
-                            )
+                    val rcsRes = if (attachments.isNotEmpty()) {
+                        DirectSmsDispatcher.sendDirectMms(
+                            context = appContext,
+                            messageId = messageId,
+                            recipients = carrierRecipients,
+                            body = trimmedBody,
+                            attachments = attachments
                         )
                     } else {
-                        val reason = rcsRes.exceptionOrNull()?.message ?: "RCS carrier dispatch failed"
+                        DirectSmsDispatcher.sendDirectSms(
+                            context = appContext,
+                            messageId = messageId,
+                            recipients = carrierRecipients,
+                            body = trimmedBody
+                        )
+                    }
+                    if (rcsRes.isSuccess) {
+                        conversationDao.updateLastMessage(conversation.id, preview, now)
+                        val banner = if (attachments.isNotEmpty()) {
+                            "Transmitted media via carrier MMS inside BEAM"
+                        } else {
+                            "Transmitted via Carrier SMS inside BEAM"
+                        }
+                        Result.success(DispatchOutcome(banner, pendingMsg))
+                    } else {
+                        val reason = rcsRes.exceptionOrNull()?.message ?: "Carrier dispatch failed"
                         messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, reason)
                         Result.failure(rcsRes.exceptionOrNull() ?: IllegalStateException(reason))
                     }
@@ -684,44 +851,100 @@ class BeamRepository(
     }
 
     suspend fun syncDeviceSmsInbox(): Result<Int> {
-        val records = DirectSmsDispatcher.readRecentDeviceSms(appContext, limit = 80).getOrElse {
+        val smsRecords = DirectSmsDispatcher.readRecentDeviceSms(appContext, limit = 80).getOrElse {
             soundPlayer.playErrorSound()
             return Result.failure(it)
         }
+        val mmsRecords = DirectSmsDispatcher.readRecentDeviceMms(
+            context = appContext,
+            limit = 25,
+            isAlreadyImported = { sysId -> messageDao.existsByExternalId(sysId) }
+        ).getOrDefault(emptyList())
+
         var imported = 0
         val existingConversations = conversationDao.getAllConversationsOnce().toMutableList()
 
-        records.forEach { rec ->
-            if (!messageDao.existsByExternalId(rec.systemId)) {
-                val normAddr = rec.address.filter(Char::isDigit).takeLast(10).ifEmpty { rec.address }
-                var conv = existingConversations.firstOrNull { c ->
-                    (c.channelType == ChannelType.SMS || c.channelType == ChannelType.MMS) &&
-                        c.recipients.any {
-                            it.address.filter(Char::isDigit).takeLast(10).ifEmpty { it.address } == normAddr
-                        }
+        suspend fun resolveOrCreateCarrierConv(
+            address: String,
+            defaultChannel: ChannelType,
+            previewText: String,
+            timestamp: Long,
+            isFromMe: Boolean
+        ): Pair<ConversationEntity, String> {
+            val normKey = ContactDirectoryHelper.normalizePhoneKey(address)
+            var conv = existingConversations.firstOrNull { c ->
+                !c.isGroup &&
+                    (c.channelType == ChannelType.SMS ||
+                        c.channelType == ChannelType.MMS ||
+                        c.channelType == ChannelType.RCS) &&
+                    c.recipients.any { ContactDirectoryHelper.normalizePhoneKey(it.address) == normKey }
+            }
+            val existingCandidate = conv?.recipients
+                ?.firstOrNull { ContactDirectoryHelper.normalizePhoneKey(it.address) == normKey }
+                ?.name
+                ?.takeIf { ContactDirectoryHelper.isMeaningfulContactName(it, address) }
+                ?: conv?.title?.takeIf {
+                    !conv.isGroup && ContactDirectoryHelper.isMeaningfulContactName(it, address)
                 }
-                if (conv == null) {
-                    conv = ConversationEntity(
-                        id = UUID.randomUUID().toString(),
-                        title = rec.address,
-                        isGroup = false,
-                        channelType = ChannelType.SMS,
-                        recipientsJson = BeamJson.encodeRecipients(listOf(RecipientInfo(rec.address, rec.address))),
-                        lastMessagePreview = rec.body,
-                        lastMessageTimestamp = rec.timestamp,
-                        unreadCount = if (rec.isFromMe) 0 else 1
-                    )
-                    conversationDao.upsertConversation(conv)
-                    existingConversations.add(conv)
-                } else if (rec.timestamp >= conv.lastMessageTimestamp) {
-                    conversationDao.updateLastMessage(conv.id, rec.body, rec.timestamp)
-                }
+            val resolvedName = ContactDirectoryHelper.resolveAndCacheContactName(
+                context = appContext,
+                contactLinkDao = contactLinkDao,
+                address = address,
+                preferredName = existingCandidate
+            )
 
+            if (conv == null) {
+                conv = ConversationEntity(
+                    id = UUID.randomUUID().toString(),
+                    title = resolvedName,
+                    isGroup = false,
+                    channelType = defaultChannel,
+                    recipientsJson = BeamJson.encodeRecipients(listOf(RecipientInfo(resolvedName, address))),
+                    lastMessagePreview = previewText,
+                    lastMessageTimestamp = timestamp,
+                    unreadCount = if (isFromMe) 0 else 1
+                )
+                conversationDao.upsertConversation(conv)
+                existingConversations.add(conv)
+            } else {
+                if (ContactDirectoryHelper.isMeaningfulContactName(resolvedName, address) &&
+                    !ContactDirectoryHelper.isMeaningfulContactName(conv.title, address)
+                ) {
+                    val upgraded = conv.copy(
+                        title = resolvedName,
+                        recipientsJson = BeamJson.encodeRecipients(listOf(RecipientInfo(resolvedName, address)))
+                    )
+                    conversationDao.updateTitleAndRecipients(
+                        conversationId = conv.id,
+                        title = resolvedName,
+                        recipientsJson = upgraded.recipientsJson,
+                        isGroup = false
+                    )
+                    val idx = existingConversations.indexOfFirst { it.id == conv.id }
+                    if (idx >= 0) existingConversations[idx] = upgraded
+                    conv = upgraded
+                }
+                if (timestamp >= conv.lastMessageTimestamp) {
+                    conversationDao.updateLastMessage(conv.id, previewText, timestamp)
+                }
+            }
+            return conv to resolvedName
+        }
+
+        smsRecords.forEach { rec ->
+            if (!messageDao.existsByExternalId(rec.systemId)) {
+                val (conv, resolvedName) = resolveOrCreateCarrierConv(
+                    address = rec.address,
+                    defaultChannel = ChannelType.SMS,
+                    previewText = rec.body,
+                    timestamp = rec.timestamp,
+                    isFromMe = rec.isFromMe
+                )
                 messageDao.insertMessage(
                     MessageEntity(
                         id = UUID.randomUUID().toString(),
                         conversationId = conv.id,
-                        senderName = if (rec.isFromMe) "You" else rec.address,
+                        senderName = if (rec.isFromMe) "You" else resolvedName,
                         isFromMe = rec.isFromMe,
                         body = rec.body,
                         channelType = ChannelType.SMS,
@@ -733,6 +956,38 @@ class BeamRepository(
                 imported++
             }
         }
+
+        mmsRecords.forEach { mms ->
+            if (!messageDao.existsByExternalId(mms.systemId)) {
+                val preview = mms.body.ifBlank {
+                    "${mms.attachments.size} attachment${if (mms.attachments.size > 1) "s" else ""}"
+                }
+                val (conv, resolvedName) = resolveOrCreateCarrierConv(
+                    address = mms.address,
+                    defaultChannel = ChannelType.MMS,
+                    previewText = preview,
+                    timestamp = mms.timestamp,
+                    isFromMe = mms.isFromMe
+                )
+                messageDao.insertMessage(
+                    MessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        conversationId = conv.id,
+                        senderName = if (mms.isFromMe) "You" else resolvedName,
+                        isFromMe = mms.isFromMe,
+                        body = mms.body,
+                        channelType = ChannelType.MMS,
+                        attachmentsJson = BeamJson.encodeAttachments(mms.attachments),
+                        timestamp = mms.timestamp,
+                        status = MessageDeliveryStatus.DELIVERED,
+                        externalMessageId = mms.systemId
+                    )
+                )
+                imported++
+            }
+        }
+
+        relinkAllContactNames()
         if (imported > 0) soundPlayer.playReceiveSound()
         return Result.success(imported)
     }
@@ -912,10 +1167,31 @@ class BeamRepository(
         remoteMessages.forEach { remote ->
             if (!messageDao.existsByExternalId(remote.id)) {
                 val parsedTs = parseIsoTimestamp(remote.timestamp)
-                val attachmentDesc = if (remote.attachments.isNotEmpty()) {
-                    "\n[${remote.attachments.joinToString { it.filename }}]"
-                } else ""
-                val textBody = (remote.content + attachmentDesc).trim().ifBlank { "[Attachment]" }
+                val mappedAttachments = remote.attachments.map { att ->
+                    val ext = att.filename.substringAfterLast('.', "").lowercase()
+                    val ct = att.contentType.orEmpty()
+                    val inferredMime = when {
+                        ct.isNotBlank() -> ct
+                        ext == "png" -> "image/png"
+                        ext == "jpg" || ext == "jpeg" -> "image/jpeg"
+                        ext == "webp" -> "image/webp"
+                        ext == "gif" -> "image/gif"
+                        ext == "mp4" -> "video/mp4"
+                        else -> "application/octet-stream"
+                    }
+                    AttachmentItem(
+                        uriString = att.url,
+                        displayName = att.filename,
+                        mimeType = inferredMime,
+                        sizeBytes = att.size
+                    )
+                }
+                val textBody = remote.content.trim().ifBlank {
+                    if (mappedAttachments.isNotEmpty()) "" else "[Attachment]"
+                }
+                val previewLabel = textBody.ifBlank {
+                    "[${mappedAttachments.joinToString { it.displayName }}]"
+                }
                 messageDao.insertMessage(
                     MessageEntity(
                         id = UUID.randomUUID().toString(),
@@ -924,6 +1200,7 @@ class BeamRepository(
                         isFromMe = false,
                         body = textBody,
                         channelType = ChannelType.DISCORD,
+                        attachmentsJson = BeamJson.encodeAttachments(mappedAttachments),
                         timestamp = parsedTs,
                         status = MessageDeliveryStatus.DELIVERED,
                         externalMessageId = remote.id
@@ -932,7 +1209,7 @@ class BeamRepository(
                 insertedCount++
                 if (parsedTs >= latestTs) {
                     latestTs = parsedTs
-                    latestText = textBody
+                    latestText = previewLabel
                 }
             }
         }

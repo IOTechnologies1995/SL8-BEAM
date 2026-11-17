@@ -65,6 +65,19 @@ class SmsStatusReceiver : BroadcastReceiver() {
                             msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.DELIVERED, "")
                         }
                     }
+
+                    ACTION_MMS_SENT -> {
+                        runCatching {
+                            java.io.File(context.filesDir, "mms_out/send_$messageId.pdu").delete()
+                        }
+                        if (isSentSuccess(effectiveResultCode, radioErrorCode)) {
+                            msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.SENT, "")
+                        } else {
+                            val detail = describeMmsFault(effectiveResultCode, radioErrorCode)
+                            msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, detail)
+                            app.container.soundPlayer.playErrorSound()
+                        }
+                    }
                 }
             } finally {
                 pendingResult?.finish()
@@ -75,10 +88,30 @@ class SmsStatusReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_SMS_SENT = "com.example.receiver.ACTION_SMS_SENT"
         const val ACTION_SMS_DELIVERED = "com.example.receiver.ACTION_SMS_DELIVERED"
+        const val ACTION_MMS_SENT = "com.example.receiver.ACTION_MMS_SENT"
         const val EXTRA_MESSAGE_ID = "extra_message_id"
         const val EXTRA_RECIPIENT_ADDRESS = "extra_recipient_address"
         const val EXTRA_MESSAGE_BODY = "extra_message_body"
         const val EXTRA_RETRY_COUNT = "extra_retry_count"
+
+        fun describeMmsFault(resultCode: Int, radioErrorCode: Int): String {
+            val base = when (resultCode) {
+                SmsManager.MMS_ERROR_UNSPECIFIED -> "Carrier MMS unspecified failure"
+                SmsManager.MMS_ERROR_INVALID_APN -> "Carrier MMS APN configuration invalid"
+                SmsManager.MMS_ERROR_UNABLE_CONNECT_MMS -> "Unable to connect to carrier MMS MMSC"
+                SmsManager.MMS_ERROR_HTTP_FAILURE -> "Carrier MMS HTTP upload failed"
+                SmsManager.MMS_ERROR_IO_ERROR -> "Carrier MMS PDU I/O error"
+                SmsManager.MMS_ERROR_RETRY -> "Carrier MMS busy — tap retry"
+                SmsManager.MMS_ERROR_CONFIGURATION_ERROR -> "Carrier MMS configuration error"
+                SmsManager.MMS_ERROR_NO_DATA_NETWORK -> "Mobile data required for MMS"
+                else -> describeSmsFault(resultCode, radioErrorCode)
+            }
+            return if (radioErrorCode >= 0 && !base.contains("err $radioErrorCode")) {
+                "$base (err $radioErrorCode)"
+            } else {
+                base
+            }
+        }
 
         /**
          * SmsManager documents all failure codes as positive integers >= 1 (or attaches

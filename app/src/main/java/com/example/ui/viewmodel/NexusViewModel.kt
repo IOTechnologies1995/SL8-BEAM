@@ -123,7 +123,13 @@ class NexusViewModel(
 
     fun refreshDiagnostics() {
         _diagnostics.value = repository.getCarrierRcsDiagnostics()
-        _permissions.value = repository.getPermissionStatus()
+        val perm = repository.getPermissionStatus()
+        _permissions.value = perm
+        if (perm.readContactsGranted) {
+            viewModelScope.launch {
+                repository.relinkAllContactNames()
+            }
+        }
     }
 
     fun buildDefaultSmsIntent(): Intent = repository.buildDefaultSmsIntent()
@@ -132,9 +138,9 @@ class NexusViewModel(
         viewModelScope.launch {
             repository.setRouteRcsViaGoogleMessages(enabled)
             _statusBanner.value = if (enabled) {
-                "RCS payloads routed via Google Messages when installed"
+                "RCS payloads will hand off to Google Messages"
             } else {
-                "RCS plain text uses Carrier SMS fallback; media opens carrier chooser"
+                "RCS stays inside BEAM using carrier SMS / native MMS"
             }
         }
     }

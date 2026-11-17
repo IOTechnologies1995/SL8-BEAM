@@ -3,6 +3,7 @@ package com.example
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.telephony.SmsManager
 import androidx.core.app.NotificationCompat
@@ -10,9 +11,12 @@ import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.BeamSoundPlayer
 import com.example.data.dispatch.DirectSmsDispatcher
+import com.example.data.dispatch.MmsPduBuilder
 import com.example.data.dispatch.PermissionHelper
+import com.example.data.dispatch.SystemDispatchHelper
 import com.example.data.local.BeamJson
 import com.example.data.local.BeamTypeConverters
+import com.example.data.local.ContactDirectoryHelper
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MessageEntity
 import com.example.model.AttachmentItem
@@ -30,6 +34,7 @@ import com.example.model.RecipientInfo
 import com.example.receiver.NotificationReplyReceiver
 import com.example.receiver.SmsStatusReceiver
 import com.example.worker.BeamNotificationHelper
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -334,5 +339,108 @@ class ExampleRobolectricTest {
     assertEquals("", okMsg.statusDetail)
     assertEquals(MessageDeliveryStatus.FAILED, errMsg.status)
     assertTrue(errMsg.statusDetail.contains("err 28"))
+  }
+
+  @Test
+  fun `contact directory normalizes keys and repository relinks number-only threads reliably`() {
+    assertEquals("5550148820", ContactDirectoryHelper.normalizePhoneKey("+1 (555) 014-8820"))
+    assertEquals("5550148820", ContactDirectoryHelper.normalizePhoneKey("555-014-8820"))
+    assertFalse(ContactDirectoryHelper.isMeaningfulContactName("+1 (555) 014-8820", "+15550148820"))
+    assertTrue(ContactDirectoryHelper.isMeaningfulContactName("Sarah Connor", "+15550148820"))
+
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val db = app.container.database
+    val repo = app.container.repository
+
+    runBlocking {
+      val conv = repo.createConversation(
+        title = "",
+        channelType = ChannelType.SMS,
+        recipients = listOf(RecipientInfo("+15550148820", "+15550148820"))
+      )
+      assertEquals("+15550148820", conv.title)
+
+      db.messageDao().insertMessage(
+        MessageEntity(
+          id = "msg-contact-link-1",
+          conversationId = conv.id,
+          senderName = "+15550148820",
+          isFromMe = false,
+          body = "Ping",
+          channelType = ChannelType.SMS,
+          timestamp = 5_000L,
+          status = MessageDeliveryStatus.DELIVERED
+        )
+      )
+
+      repo.saveContactLink(RecipientInfo("Sarah Connor", "(555) 014-8820"))
+
+      val upgraded = repo.getConversationById(conv.id)
+      assertNotNull(upgraded)
+      assertEquals("Sarah Connor", upgraded!!.title)
+      assertEquals("Sarah Connor", upgraded.recipients.first().name)
+
+      val msgs = db.messageDao().observeMessagesForConversation(conv.id).first()
+      assertEquals("Sarah Connor", msgs.first { it.id == "msg-contact-link-1" }.senderName)
+
+      // Calling createConversation again with the same formatted number reuses and preserves contact link
+      val reused = repo.createConversation(
+        title = "",
+        channelType = ChannelType.RCS,
+        recipients = listOf(RecipientInfo("5550148820", "5550148820"))
+      )
+      assertEquals(conv.id, reused.id)
+      assertEquals("Sarah Connor", reused.title)
+    }
+  }
+
+  @Test
+  fun `rcs default stays inside BEAM without external activity handoff and mms pdu builds cleanly`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val repo = app.container.repository
+    val shadowApp = shadowOf(app)
+    shadowApp.clearNextStartedActivities()
+
+    runBlocking {
+      assertFalse(repo.routeRcsViaGoogleMessages.first())
+      val conv = repo.createConversation(
+        title = "Ops Lead",
+        channelType = ChannelType.RCS,
+        recipients = listOf(RecipientInfo("Ops Lead", "+15550190001"))
+      )
+      // On Robolectric without SEND_SMS permission, sendMessage must fail in-app rather than
+      // launching Google Messages or any external Activity.
+      val res = repo.sendMessage(conv, "Staying in BEAM", emptyList())
+      assertTrue(res.isFailure)
+      assertNull(shadowApp.nextStartedActivity)
+    }
+
+    val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+    val payloadFile = File(app.cacheDir, "sample_photo.jpg").apply {
+      outputStream().use { out ->
+        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+      }
+    }
+    bmp.recycle()
+    val item = AttachmentItem(
+      uriString = Uri.fromFile(payloadFile).toString(),
+      displayName = "sample_photo.jpg",
+      mimeType = "image/jpeg",
+      sizeBytes = payloadFile.length()
+    )
+    val pdu = MmsPduBuilder.buildSendReqPdu(
+      context = app,
+      transactionId = "tx-beam-1",
+      recipients = listOf(RecipientInfo("Ops Lead", "+15550190001")),
+      body = "Photo inside BEAM",
+      attachments = listOf(item)
+    )
+    assertTrue(pdu.size > 20)
+    // OMA MMS X-Mms-Message-Type (0x8C) -> m-send-req (0x80)
+    assertEquals(0x8C.toByte(), pdu[0])
+    assertEquals(0x80.toByte(), pdu[1])
+
+    val cached = SystemDispatchHelper.resolveAttachment(app, Uri.fromFile(payloadFile))
+    assertTrue(cached.uriString.contains("fileprovider") || cached.sizeBytes == payloadFile.length())
   }
 }

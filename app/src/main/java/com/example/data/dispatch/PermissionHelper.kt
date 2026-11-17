@@ -16,6 +16,7 @@ data class BeamPermissionStatus(
     val receiveSmsGranted: Boolean,
     val receiveMmsGranted: Boolean,
     val readPhoneStateGranted: Boolean,
+    val readContactsGranted: Boolean = false,
     val isDefaultSmsApp: Boolean
 ) {
     val allCoreSmsGranted: Boolean
@@ -32,6 +33,7 @@ object PermissionHelper {
             add(Manifest.permission.RECEIVE_MMS)
             add(Manifest.permission.RECEIVE_WAP_PUSH)
             add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.READ_CONTACTS)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -82,6 +84,7 @@ object PermissionHelper {
             receiveSmsGranted = has(Manifest.permission.RECEIVE_SMS),
             receiveMmsGranted = has(Manifest.permission.RECEIVE_MMS),
             readPhoneStateGranted = has(Manifest.permission.READ_PHONE_STATE),
+            readContactsGranted = has(Manifest.permission.READ_CONTACTS),
             isDefaultSmsApp = isDefaultSmsApp(context)
         )
     }

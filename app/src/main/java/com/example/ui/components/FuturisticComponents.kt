@@ -66,12 +66,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.model.AttachmentItem
 import com.example.model.ChannelType
 import com.example.ui.theme.CoolGrey
@@ -305,18 +308,42 @@ fun AttachmentChip(
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = if (attachment.isImage || attachment.isVideo) {
-                    Icons.Filled.Image
-                } else {
-                    Icons.Filled.AttachFile
-                },
-                contentDescription = null,
-                tint = CyanPulse,
-                modifier = Modifier.size(14.dp)
-            )
+            if (attachment.isImage || attachment.isVideo) {
+                val context = LocalContext.current
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CutCornerShape(4.dp))
+                        .background(ObsidianSurface)
+                        .border(BorderStroke(1.dp, CyanPulse.copy(alpha = 0.4f)), CutCornerShape(4.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Image,
+                        contentDescription = null,
+                        tint = CyanPulse.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(attachment.uriString)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = attachment.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.AttachFile,
+                    contentDescription = null,
+                    tint = CyanPulse,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
             Column(modifier = Modifier.width(120.dp)) {
                 Text(
                     text = attachment.displayName,

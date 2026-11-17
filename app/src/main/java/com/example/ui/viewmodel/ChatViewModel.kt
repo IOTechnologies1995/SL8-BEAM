@@ -129,7 +129,25 @@ class ChatViewModel(
         }
     }
 
-    fun resolveContact(uri: Uri): RecipientInfo? = repository.resolveContactFromUri(uri)
+    fun resolveContact(uri: Uri): RecipientInfo? {
+        val resolved = repository.resolveContactFromUri(uri)
+        if (resolved != null) {
+            viewModelScope.launch {
+                repository.saveContactLink(resolved)
+            }
+        }
+        return resolved
+    }
+
+    fun linkContactName(address: String, displayName: String) {
+        val cleanAddr = address.trim()
+        val cleanName = displayName.trim()
+        if (cleanAddr.isEmpty() || cleanName.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveContactLink(RecipientInfo(name = cleanName, address = cleanAddr))
+            _statusBanner.value = "Linked $cleanName to $cleanAddr"
+        }
+    }
 
     fun updateRecipients(recipients: List<RecipientInfo>) {
         viewModelScope.launch {

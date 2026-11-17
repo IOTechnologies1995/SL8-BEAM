@@ -8,6 +8,7 @@ import com.example.BeamApplication
 import com.example.data.dispatch.DirectSmsDispatcher
 import com.example.data.dispatch.PermissionHelper
 import com.example.data.local.BeamJson
+import com.example.data.local.ContactDirectoryHelper
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MessageEntity
 import com.example.model.ChannelType
@@ -53,29 +54,47 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 val db = app.container.database
                 val convDao = db.conversationDao()
                 val msgDao = db.messageDao()
+                val contactDao = db.contactLinkDao()
                 val allConversations = convDao.getAllConversationsOnce()
 
                 grouped.forEach { (sender, bodyBuilder) ->
                     val body = bodyBuilder.toString().trim()
                     if (body.isNotEmpty()) {
-                        val normalizedSender = normalizePhone(sender)
+                        val normalizedSender = ContactDirectoryHelper.normalizePhoneKey(sender)
                         val existingConv = allConversations.firstOrNull { conv ->
-                            (conv.channelType == ChannelType.SMS ||
-                                conv.channelType == ChannelType.MMS ||
-                                conv.channelType == ChannelType.RCS) &&
-                                conv.recipients.any { normalizePhone(it.address) == normalizedSender }
+                            !conv.isGroup &&
+                                (conv.channelType == ChannelType.SMS ||
+                                    conv.channelType == ChannelType.MMS ||
+                                    conv.channelType == ChannelType.RCS) &&
+                                conv.recipients.any {
+                                    ContactDirectoryHelper.normalizePhoneKey(it.address) == normalizedSender
+                                }
                         }
+
+                        val existingCandidateName = existingConv?.recipients
+                            ?.firstOrNull { ContactDirectoryHelper.normalizePhoneKey(it.address) == normalizedSender }
+                            ?.name
+                            ?.takeIf { ContactDirectoryHelper.isMeaningfulContactName(it, sender) }
+                            ?: existingConv?.title?.takeIf {
+                                !existingConv.isGroup && ContactDirectoryHelper.isMeaningfulContactName(it, sender)
+                            }
+                        val resolvedName = ContactDirectoryHelper.resolveAndCacheContactName(
+                            context = context,
+                            contactLinkDao = contactDao,
+                            address = sender,
+                            preferredName = existingCandidateName
+                        )
 
                         val convId = existingConv?.id ?: UUID.randomUUID().toString()
                         if (existingConv == null) {
                             convDao.upsertConversation(
                                 ConversationEntity(
                                     id = convId,
-                                    title = sender,
+                                    title = resolvedName,
                                     isGroup = false,
                                     channelType = ChannelType.SMS,
                                     recipientsJson = BeamJson.encodeRecipients(
-                                        listOf(RecipientInfo(name = sender, address = sender))
+                                        listOf(RecipientInfo(name = resolvedName, address = sender))
                                     ),
                                     lastMessagePreview = body,
                                     lastMessageTimestamp = latestTimestamp,
@@ -83,6 +102,19 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                                 )
                             )
                         } else {
+                            if (ContactDirectoryHelper.isMeaningfulContactName(resolvedName, sender) &&
+                                !ContactDirectoryHelper.isMeaningfulContactName(existingConv.title, sender)
+                            ) {
+                                convDao.updateTitleAndRecipients(
+                                    conversationId = convId,
+                                    title = resolvedName,
+                                    recipientsJson = BeamJson.encodeRecipients(
+                                        listOf(RecipientInfo(name = resolvedName, address = sender))
+                                    ),
+                                    isGroup = false
+                                )
+                                msgDao.updateIncomingSenderName(convId, resolvedName)
+                            }
                             convDao.updateIncomingLastMessage(convId, body, latestTimestamp)
                         }
 
@@ -91,7 +123,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                                 MessageEntity(
                                     id = UUID.randomUUID().toString(),
                                     conversationId = convId,
-                                    senderName = sender,
+                                    senderName = resolvedName,
                                     isFromMe = false,
                                     body = body,
                                     channelType = existingConv?.channelType ?: ChannelType.SMS,
@@ -111,7 +143,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             BeamNotificationHelper.showIncomingMessageNotification(
                                 context = context,
                                 notificationId = convId.hashCode(),
-                                title = sender,
+                                title = resolvedName,
                                 body = body,
                                 conversationId = convId
                             )
@@ -123,7 +155,4 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             }
         }
     }
-
-    private fun normalizePhone(raw: String): String =
-        raw.filter { it.isDigit() }.takeLast(10).ifEmpty { raw.trim().lowercase() }
 }

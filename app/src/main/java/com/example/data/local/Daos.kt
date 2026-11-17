@@ -45,6 +45,9 @@ interface ConversationDao {
     @Query("UPDATE conversations SET recipientsJson = :recipientsJson, isGroup = :isGroup WHERE id = :conversationId")
     suspend fun updateRecipients(conversationId: String, recipientsJson: String, isGroup: Boolean)
 
+    @Query("UPDATE conversations SET title = :title, recipientsJson = :recipientsJson, isGroup = :isGroup WHERE id = :conversationId")
+    suspend fun updateTitleAndRecipients(conversationId: String, title: String, recipientsJson: String, isGroup: Boolean)
+
     @Query("UPDATE conversations SET isPinned = :pinned WHERE id = :conversationId")
     suspend fun setPinned(conversationId: String, pinned: Boolean)
 
@@ -72,6 +75,9 @@ interface MessageDao {
         status: MessageDeliveryStatus,
         statusDetail: String = ""
     )
+
+    @Query("UPDATE messages SET senderName = :senderName WHERE conversationId = :conversationId AND isFromMe = 0")
+    suspend fun updateIncomingSenderName(conversationId: String, senderName: String)
 
     @Query("DELETE FROM messages WHERE id = :messageId")
     suspend fun deleteMessage(messageId: String)
@@ -113,4 +119,19 @@ interface IntegrationConfigDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertConfig(config: IntegrationConfigEntity)
+}
+
+@Dao
+interface ContactLinkDao {
+    @Query("SELECT * FROM contact_links")
+    suspend fun getAllLinks(): List<ContactLinkEntity>
+
+    @Query("SELECT * FROM contact_links WHERE phoneKey = :phoneKey LIMIT 1")
+    suspend fun getByKey(phoneKey: String): ContactLinkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLink(link: ContactLinkEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLinks(links: List<ContactLinkEntity>)
 }
