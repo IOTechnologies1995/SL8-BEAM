@@ -37,9 +37,8 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install \
-            "platforms;android-36-ext1" \
-            "build-tools;36.0.0"
+          sdkmanager --install "platforms;android-36.1" "build-tools;36.0.0" \
+            || sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
       - name: Generate CI debug keystore
         run: |
