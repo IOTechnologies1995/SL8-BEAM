@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.Image
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.AttachFile
@@ -36,8 +37,10 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Mms
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +68,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -310,7 +314,7 @@ fun AttachmentChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (attachment.isImage || attachment.isVideo) {
+            if (attachment.isImage) {
                 val context = LocalContext.current
                 Box(
                     modifier = Modifier
@@ -335,6 +339,45 @@ fun AttachmentChip(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                }
+            } else if (attachment.isVideo) {
+                val videoFrame = rememberVideoThumbnail(attachment.uriString)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CutCornerShape(4.dp))
+                        .background(ObsidianSurface)
+                        .border(BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)), CutCornerShape(4.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (videoFrame != null) {
+                        Image(
+                            bitmap = videoFrame.asImageBitmap(),
+                            contentDescription = attachment.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Videocam,
+                            contentDescription = null,
+                            tint = CyanPulse.copy(alpha = 0.55f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .background(VoidBlack.copy(alpha = 0.72f), CutCornerShape(3.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            tint = CyanPulse,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             } else {
                 Icon(

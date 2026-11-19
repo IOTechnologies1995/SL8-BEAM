@@ -353,6 +353,19 @@ object SystemDispatchHelper {
                 }
             }
         }
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            uri.path?.let { path ->
+                val localFile = File(path)
+                if (localFile.exists()) {
+                    if (displayName == "attachment" && localFile.name.isNotBlank()) {
+                        displayName = localFile.name
+                    }
+                    if (sizeBytes <= 0L) {
+                        sizeBytes = localFile.length()
+                    }
+                }
+            }
+        }
         val detectedMime = context.contentResolver.getType(uri)
             ?: MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(displayName.substringAfterLast('.', "").lowercase())

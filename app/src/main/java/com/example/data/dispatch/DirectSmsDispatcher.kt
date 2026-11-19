@@ -206,6 +206,76 @@ object DirectSmsDispatcher {
         }
     }
 
+    suspend fun downloadIncomingMms(
+        context: Context,
+        messageId: String,
+        conversationId: String,
+        senderAddress: String,
+        senderName: String,
+        contentLocation: String,
+        transactionId: String = ""
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(contentLocation.isNotBlank()) {
+                "MMS notification did not include a carrier download URL."
+            }
+            require(context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
+                "Cellular telephony hardware is unavailable for MMS download."
+            }
+
+            val inDir = File(context.filesDir, "mms_in").apply { mkdirs() }
+            val pduFile = File(inDir, "download_$messageId.pdu")
+            if (!pduFile.exists()) {
+                pduFile.createNewFile()
+            } else {
+                FileOutputStream(pduFile, false).use { /* truncate previous attempt */ }
+            }
+
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pduFile
+            )
+            // Best-effort explicit grant to system MMS service package in addition to SmsManager grant
+            runCatching {
+                context.grantUriPermission(
+                    "com.android.mms.service",
+                    contentUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+
+            val intent = Intent(context, SmsStatusReceiver::class.java).apply {
+                action = SmsStatusReceiver.ACTION_MMS_DOWNLOADED
+                putExtra(SmsStatusReceiver.EXTRA_MESSAGE_ID, messageId)
+                putExtra(SmsStatusReceiver.EXTRA_CONVERSATION_ID, conversationId)
+                putExtra(SmsStatusReceiver.EXTRA_RECIPIENT_ADDRESS, senderAddress)
+                putExtra(SmsStatusReceiver.EXTRA_SENDER_NAME, senderName)
+                putExtra(SmsStatusReceiver.EXTRA_MMS_CONTENT_LOCATION, contentLocation)
+                putExtra(SmsStatusReceiver.EXTRA_MMS_TRANSACTION_ID, transactionId)
+            }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val downloadedIntent = PendingIntent.getBroadcast(
+                context,
+                requestCodeCounter.incrementAndGet(),
+                intent,
+                flags
+            )
+
+            getSmsManager(context).downloadMultimediaMessage(
+                context,
+                contentLocation,
+                contentUri,
+                null,
+                downloadedIntent
+            )
+        }
+    }
+
     fun writeSentSmsToSystemProvider(context: Context, address: String, body: String) {
         runCatching {
             val values = ContentValues().apply {

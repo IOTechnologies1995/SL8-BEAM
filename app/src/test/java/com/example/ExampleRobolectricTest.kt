@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.audio.BeamSoundPlayer
 import com.example.data.dispatch.DirectSmsDispatcher
 import com.example.data.dispatch.MmsPduBuilder
+import com.example.data.dispatch.MmsPduParser
 import com.example.data.dispatch.PermissionHelper
 import com.example.data.dispatch.SystemDispatchHelper
 import com.example.data.local.BeamJson
@@ -43,6 +44,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -52,6 +54,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+  @Before
+  fun resetFileProviderStaticCache() {
+    // androidx.core.content.FileProvider caches PathStrategy statically across tests,
+    // while Robolectric allocates a fresh filesDir per test method.
+    runCatching {
+      val field = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+      field.isAccessible = true
+      (field.get(null) as? MutableMap<*, *>)?.clear()
+    }
+  }
 
   @Test
   fun `read string from context`() {
@@ -442,5 +455,146 @@ class ExampleRobolectricTest {
 
     val cached = SystemDispatchHelper.resolveAttachment(app, Uri.fromFile(payloadFile))
     assertTrue(cached.uriString.contains("fileprovider") || cached.sizeBytes == payloadFile.length())
+  }
+
+  @Test
+  fun `incoming mms notification ind and retrieve conf decode photos videos and update room message`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val db = app.container.database
+
+    // 1. Construct a spec-compliant binary WAP-209 M-Notification.ind PDU
+    val notifPdu = java.io.ByteArrayOutputStream().apply {
+      write(0x8C); write(0x82) // X-Mms-Message-Type: m-notification-ind
+      write(0x98); write("tx-in-99".toByteArray()); write(0x00) // Transaction-Id
+      write(0x8D); write(0x92) // MMS-Version 1.2
+      // From: value-length + Address-present (0x80) + "+15550177777/TYPE=PLMN\0"
+      val fromAddr = "+15550177777/TYPE=PLMN".toByteArray()
+      write(0x89); write(1 + fromAddr.size + 1); write(0x80); write(fromAddr); write(0x00)
+      write(0x96); write("Weekend clip".toByteArray()); write(0x00) // Subject
+      write(0x83); write("http://mmsc.carrier.test/mms/get/99".toByteArray()); write(0x00) // Content-Location
+    }.toByteArray()
+
+    val parsedNotif = MmsPduParser.parseNotificationInd(notifPdu)
+    assertEquals(MmsPduParser.MESSAGE_TYPE_NOTIFICATION_IND, parsedNotif.messageType)
+    assertEquals("tx-in-99", parsedNotif.transactionId)
+    assertEquals("+15550177777", parsedNotif.fromAddress)
+    assertEquals("Weekend clip", parsedNotif.subject)
+    assertEquals("http://mmsc.carrier.test/mms/get/99", parsedNotif.contentLocation)
+
+    // 2. Construct a binary M-Retrieve.conf PDU with SMIL (ignored), text/plain, JPEG photo, and MP4 video
+    val bmp = android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888)
+    val jpegBytes = java.io.ByteArrayOutputStream().apply {
+      bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, this)
+    }.toByteArray()
+    bmp.recycle()
+    // Minimal ISO BMFF ftyp header for video/mp4 magic bytes
+    val mp4Bytes = byteArrayOf(0, 0, 0, 16, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte(), 0, 0, 0, 0)
+    val smilBytes = "<smil><body/></smil>".toByteArray()
+    val captionBytes = "Check out this photo and clip!".toByteArray()
+
+    fun buildPart(contentTypeBytes: ByteArray, contentLocation: String, data: ByteArray): ByteArray {
+      val hdr = java.io.ByteArrayOutputStream().apply {
+        write(contentTypeBytes)
+        write(0x8E); write(contentLocation.toByteArray()); write(0x00)
+      }.toByteArray()
+      fun writeUv(out: java.io.ByteArrayOutputStream, v: Int) {
+        var n = v
+        val buf = ByteArray(5)
+        var i = 0
+        do {
+          buf[i++] = (n and 0x7F).toByte()
+          n = n ushr 7
+        } while (n != 0)
+        for (j in i - 1 downTo 0) {
+          var b = buf[j].toInt() and 0x7F
+          if (j > 0) b = b or 0x80
+          out.write(b)
+        }
+      }
+      return java.io.ByteArrayOutputStream().apply {
+        writeUv(this, hdr.size)
+        writeUv(this, data.size)
+        write(hdr)
+        write(data)
+      }.toByteArray()
+    }
+
+    val retrievePdu = java.io.ByteArrayOutputStream().apply {
+      write(0x8C); write(0x84) // m-retrieve-conf
+      write(0x98); write("tx-in-99".toByteArray()); write(0x00)
+      write(0x8D); write(0x92)
+      val fromAddr = "+15550177777/TYPE=PLMN".toByteArray()
+      write(0x89); write(1 + fromAddr.size + 1); write(0x80); write(fromAddr); write(0x00)
+      write(0x84); write(0xB3) // Content-Type: application/vnd.wap.multipart.related
+      write(4) // 4 parts: smil, text, image/jpeg, video/mp4
+      write(buildPart(byteArrayOf((0x3E or 0x80).toByte()), "0.smil", smilBytes))
+      write(buildPart(byteArrayOf((0x03 or 0x80).toByte()), "caption.txt", captionBytes))
+      write(buildPart(byteArrayOf((0x1E or 0x80).toByte()), "sunset.jpg", jpegBytes))
+      write(buildPart("video/mp4\u0000".toByteArray(), "clip.mp4", mp4Bytes))
+    }.toByteArray()
+
+    // 3. Seed downloading placeholder & write .pdu file, then trigger SmsStatusReceiver ACTION_MMS_DOWNLOADED
+    val convId = "conv-mms-dl-1"
+    val msgId = "msg-mms-dl-1"
+    runBlocking {
+      db.conversationDao().upsertConversation(
+        ConversationEntity(
+          id = convId,
+          title = "MMS Carrier",
+          isGroup = false,
+          channelType = ChannelType.MMS,
+          recipientsJson = BeamJson.encodeRecipients(listOf(RecipientInfo("MMS Carrier", "MMS Carrier")))
+        )
+      )
+      db.messageDao().insertMessage(
+        MessageEntity(
+          id = msgId,
+          conversationId = convId,
+          senderName = "MMS Carrier",
+          isFromMe = false,
+          body = "Downloading MMS media...",
+          channelType = ChannelType.MMS,
+          timestamp = 20_000L,
+          status = MessageDeliveryStatus.SENDING,
+          externalMessageId = "mms-loc:http://mmsc.carrier.test/mms/get/99"
+        )
+      )
+    }
+
+    val pduFile = File(File(app.filesDir, "mms_in").apply { mkdirs() }, "download_$msgId.pdu")
+    pduFile.writeBytes(retrievePdu)
+
+    val dlIntent = Intent(app, SmsStatusReceiver::class.java).apply {
+      action = SmsStatusReceiver.ACTION_MMS_DOWNLOADED
+      putExtra(SmsStatusReceiver.EXTRA_MESSAGE_ID, msgId)
+      putExtra(SmsStatusReceiver.EXTRA_CONVERSATION_ID, convId)
+      putExtra(SmsStatusReceiver.EXTRA_RECIPIENT_ADDRESS, "+15550177777")
+      putExtra(SmsStatusReceiver.EXTRA_SENDER_NAME, "+15550177777")
+    }
+    app.sendOrderedBroadcast(dlIntent, null, null, null, Activity.RESULT_OK, null, null)
+    shadowOf(app.mainLooper).idle()
+
+    val updatedMsg = runBlocking {
+      withTimeout(5_000L) {
+        db.messageDao().observeMessagesForConversation(convId).first { list ->
+          list.firstOrNull { it.id == msgId }?.status == MessageDeliveryStatus.DELIVERED
+        }.first { it.id == msgId }
+      }
+    }
+
+    val updatedConv = runBlocking {
+      withTimeout(5_000L) {
+        db.conversationDao().observeAllConversations().first { list ->
+          list.firstOrNull { it.id == convId }?.lastMessagePreview == "Check out this photo and clip!"
+        }.first { it.id == convId }
+      }
+    }
+
+    assertEquals("Check out this photo and clip!", updatedMsg.body)
+    assertEquals("+15550177777", updatedConv.title)
+    assertEquals(2, updatedMsg.attachments.size)
+    assertTrue(updatedMsg.attachments.any { it.isImage && it.displayName == "sunset.jpg" && it.sizeBytes == jpegBytes.size.toLong() })
+    assertTrue(updatedMsg.attachments.any { it.isVideo && it.displayName == "clip.mp4" && it.sizeBytes == mp4Bytes.size.toLong() })
+    assertFalse("Temp downloaded PDU file should be cleaned up", pduFile.exists())
   }
 }

@@ -745,6 +745,52 @@ class BeamRepository(
         conversation: ConversationEntity,
         failedMessage: MessageEntity
     ): Result<DispatchOutcome> {
+        // Incoming MMS download retry
+        if (!failedMessage.isFromMe) {
+            val extId = failedMessage.externalMessageId.orEmpty()
+            if (extId.startsWith("mms-loc:")) {
+                val locationUrl = extId.removePrefix("mms-loc:").trim()
+                messageDao.updateMessageContentAndAttachments(
+                    messageId = failedMessage.id,
+                    body = failedMessage.subject.ifBlank { "Downloading MMS media..." },
+                    attachmentsJson = "[]",
+                    status = MessageDeliveryStatus.SENDING,
+                    statusDetail = "Retrying carrier MMS download"
+                )
+                val senderAddr = conversation.recipients.firstOrNull()?.address ?: failedMessage.senderName
+                val dlRes = DirectSmsDispatcher.downloadIncomingMms(
+                    context = appContext,
+                    messageId = failedMessage.id,
+                    conversationId = conversation.id,
+                    senderAddress = senderAddr,
+                    senderName = failedMessage.senderName,
+                    contentLocation = locationUrl
+                )
+                return if (dlRes.isSuccess) {
+                    Result.success(
+                        DispatchOutcome(
+                            "Re-requesting MMS photo/video from carrier...",
+                            failedMessage.copy(status = MessageDeliveryStatus.SENDING)
+                        )
+                    )
+                } else {
+                    val reason = dlRes.exceptionOrNull()?.message ?: "MMS download retry failed"
+                    messageDao.updateMessageStatus(failedMessage.id, MessageDeliveryStatus.FAILED, reason)
+                    soundPlayer.playErrorSound()
+                    Result.failure(dlRes.exceptionOrNull() ?: IllegalStateException(reason))
+                }
+            } else {
+                // Fallback: sync device MMS store in case carrier stored it in Telephony.Mms
+                val synced = syncDeviceSmsInbox()
+                return synced.map { count ->
+                    DispatchOutcome(
+                        if (count > 0) "Synced $count MMS/SMS message(s)" else "Checked device MMS store",
+                        failedMessage
+                    )
+                }
+            }
+        }
+
         val result = sendMessage(
             conversation = conversation,
             body = failedMessage.body,

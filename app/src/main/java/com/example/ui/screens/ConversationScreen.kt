@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,19 +33,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,7 +58,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -75,14 +76,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -95,14 +95,15 @@ import com.example.model.MessageDeliveryStatus
 import com.example.model.RecipientInfo
 import com.example.ui.components.AttachmentChip
 import com.example.ui.components.BeamHudBackground
-import com.example.ui.components.CyberSurfaceCard
+import com.example.ui.components.PhotoLightboxDialog
 import com.example.ui.components.ProtocolBadge
 import com.example.ui.components.ScheduleBeamDialog
+import com.example.ui.components.VideoPlayerDialog
 import com.example.ui.components.accentColor
 import com.example.ui.components.beamFieldColors
-import com.example.ui.components.formatFileSize
 import com.example.ui.components.formatMessageTime
 import com.example.ui.components.iconVector
+import com.example.ui.components.rememberVideoThumbnail
 import com.example.ui.theme.CoolGrey
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.GunmetalCard
@@ -144,6 +145,7 @@ fun ConversationScreen(
     var showScheduleDialog by remember { mutableStateOf(false) }
     var showRecipientsDialog by remember { mutableStateOf(false) }
     var previewPhotoAttachment by remember { mutableStateOf<AttachmentItem?>(null) }
+    var previewVideoAttachment by remember { mutableStateOf<AttachmentItem?>(null) }
 
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
@@ -375,6 +377,7 @@ fun ConversationScreen(
                         MessageBubbleRow(
                             message = msg,
                             onPhotoPreview = { att -> previewPhotoAttachment = att },
+                            onVideoPreview = { att -> previewVideoAttachment = att },
                             onAttachmentClick = viewModel::openAttachment,
                             onRetryClick = { viewModel.retryMessage(msg) }
                         )
@@ -395,10 +398,10 @@ fun ConversationScreen(
                             AttachmentChip(
                                 attachment = item,
                                 onClick = {
-                                    if (item.isImage) {
-                                        previewPhotoAttachment = item
-                                    } else {
-                                        viewModel.openAttachment(item)
+                                    when {
+                                        item.isImage -> previewPhotoAttachment = item
+                                        item.isVideo -> previewVideoAttachment = item
+                                        else -> viewModel.openAttachment(item)
                                     }
                                 },
                                 onRemove = { viewModel.removeAttachment(item.uriString) }
@@ -543,6 +546,14 @@ fun ConversationScreen(
             onOpenExternal = { viewModel.openAttachment(photo) }
         )
     }
+
+    previewVideoAttachment?.let { video ->
+        VideoPlayerDialog(
+            attachment = video,
+            onDismiss = { previewVideoAttachment = null },
+            onOpenExternal = { viewModel.openAttachment(video) }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -550,6 +561,7 @@ fun ConversationScreen(
 private fun MessageBubbleRow(
     message: MessageEntity,
     onPhotoPreview: (AttachmentItem) -> Unit,
+    onVideoPreview: (AttachmentItem) -> Unit,
     onAttachmentClick: (AttachmentItem) -> Unit,
     onRetryClick: () -> Unit
 ) {
@@ -625,65 +637,139 @@ private fun MessageBubbleRow(
                 )
             }
 
-            val photoAttachments = message.attachments.filter { it.isImage }
-            val otherAttachments = message.attachments.filterNot { it.isImage }
+            val visualAttachments = message.attachments.filter { it.isImage || it.isVideo }
+            val otherAttachments = message.attachments.filterNot { it.isImage || it.isVideo }
 
-            if (photoAttachments.isNotEmpty()) {
+            if (visualAttachments.isNotEmpty()) {
                 val context = LocalContext.current
-                val photoShape = custom.shapeStyle.cardShape(8.dp)
+                val mediaShape = custom.shapeStyle.cardShape(8.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    photoAttachments.forEach { att ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 120.dp, max = 230.dp)
-                                .clip(photoShape)
-                                .background(ObsidianSurface)
-                                .border(BorderStroke(1.dp, accent.copy(alpha = 0.55f)), photoShape)
-                                .clickable { onPhotoPreview(att) }
-                                .testTag("photo_preview_card")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Image,
-                                contentDescription = null,
-                                tint = accent.copy(alpha = 0.4f),
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .align(Alignment.Center)
-                            )
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(att.uriString)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = att.displayName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Row(
+                    visualAttachments.forEach { att ->
+                        if (att.isImage) {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .align(Alignment.BottomCenter)
-                                    .background(VoidBlack.copy(alpha = 0.72f))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .heightIn(min = 120.dp, max = 230.dp)
+                                    .clip(mediaShape)
+                                    .background(ObsidianSurface)
+                                    .border(BorderStroke(1.dp, accent.copy(alpha = 0.55f)), mediaShape)
+                                    .clickable { onPhotoPreview(att) }
+                                    .testTag("photo_preview_card")
                             ) {
-                                Text(
-                                    text = att.displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PureWhite,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                Icon(
+                                    imageVector = Icons.Filled.Image,
+                                    contentDescription = null,
+                                    tint = accent.copy(alpha = 0.4f),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .align(Alignment.Center)
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "VIEW",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accentPrimary,
-                                    fontWeight = FontWeight.Bold
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(att.uriString)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = att.displayName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.BottomCenter)
+                                        .background(VoidBlack.copy(alpha = 0.72f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = att.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "VIEW",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accentPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        } else {
+                            val videoFrame = rememberVideoThumbnail(att.uriString)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp)
+                                    .clip(mediaShape)
+                                    .background(ObsidianSurface)
+                                    .border(BorderStroke(1.dp, accent.copy(alpha = 0.65f)), mediaShape)
+                                    .clickable { onVideoPreview(att) }
+                                    .testTag("video_preview_card")
+                            ) {
+                                if (videoFrame != null) {
+                                    Image(
+                                        bitmap = videoFrame.asImageBitmap(),
+                                        contentDescription = att.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Videocam,
+                                        contentDescription = null,
+                                        tint = accent.copy(alpha = 0.38f),
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .align(Alignment.Center)
+                                    )
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .align(Alignment.Center),
+                                    shape = CircleShape,
+                                    color = VoidBlack.copy(alpha = 0.76f),
+                                    border = BorderStroke(1.5.dp, accentPrimary)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = "Play video",
+                                            tint = accentPrimary,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.BottomCenter)
+                                        .background(VoidBlack.copy(alpha = 0.76f))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = att.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "PLAY VIDEO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accentPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -714,15 +800,20 @@ private fun MessageBubbleRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = CoolGrey
                 )
-                if (isMe) {
+                if (isMe || message.status == MessageDeliveryStatus.FAILED || message.status == MessageDeliveryStatus.SENDING) {
                     val statusColor = when (message.status) {
                         MessageDeliveryStatus.DELIVERED -> TealSignal
                         MessageDeliveryStatus.FAILED -> ErrorCrimson
                         MessageDeliveryStatus.SENDING -> WarningAmber
                         else -> accentSoft
                     }
+                    val statusLabel = if (!isMe && message.status == MessageDeliveryStatus.SENDING) {
+                        "DOWNLOADING"
+                    } else {
+                        message.status.label
+                    }
                     Text(
-                        text = "• ${message.status.label}",
+                        text = "• $statusLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = statusColor
                     )
@@ -751,116 +842,6 @@ private fun MessageBubbleRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = ErrorCrimson.copy(alpha = 0.92f)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PhotoLightboxDialog(
-    attachment: AttachmentItem,
-    onDismiss: () -> Unit,
-    onOpenExternal: () -> Unit
-) {
-    val context = LocalContext.current
-    val custom = LocalBeamCustomization.current
-    val accentPrimary = MaterialTheme.colorScheme.primary
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("photo_lightbox_dialog"),
-            color = VoidBlack.copy(alpha = 0.96f)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = attachment.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = PureWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${attachment.mimeType} • ${formatFileSize(attachment.sizeBytes)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CoolGrey
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("photo_lightbox_close")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close photo preview",
-                            tint = accentPrimary
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(attachment.uriString)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = attachment.displayName,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenExternal,
-                        modifier = Modifier.weight(1f),
-                        shape = custom.shapeStyle.chipShape(6.dp),
-                        border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.7f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = accentPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("OPEN EXTERNAL", color = accentPrimary)
-                    }
-                    Button(
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f),
-                        shape = custom.shapeStyle.chipShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentPrimary,
-                            contentColor = VoidBlack
-                        )
-                    ) {
-                        Text("CLOSE")
-                    }
-                }
             }
         }
     }
