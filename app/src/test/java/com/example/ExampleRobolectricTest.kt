@@ -136,7 +136,10 @@ class ExampleRobolectricTest {
     assertTrue(defaults.notificationQuickReplyEnabled)
     assertNull(defaults.notificationRingtoneUri)
     assertEquals("BEAM Synth Chimes", defaults.notificationRingtoneTitle)
-    assertEquals(6, BeamAccentPreset.entries.size)
+    assertEquals(com.example.model.BeamColorTheme.OBSIDIAN_CYBER, defaults.colorTheme)
+    assertEquals(8, BeamAccentPreset.entries.size)
+    assertEquals(7, com.example.model.BeamColorTheme.entries.size)
+    assertEquals(8, com.example.model.BeamWallpaperPreset.entries.size)
     assertEquals(3, BeamShapeStyle.entries.size)
     assertEquals(3, BeamUiDensity.entries.size)
     assertEquals(11, BeamToneStyle.entries.size)
@@ -596,5 +599,54 @@ class ExampleRobolectricTest {
     assertTrue(updatedMsg.attachments.any { it.isImage && it.displayName == "sunset.jpg" && it.sizeBytes == jpegBytes.size.toLong() })
     assertTrue(updatedMsg.attachments.any { it.isVideo && it.displayName == "clip.mp4" && it.sizeBytes == mp4Bytes.size.toLong() })
     assertFalse("Temp downloaded PDU file should be cleaned up", pduFile.exists())
+  }
+
+  @Test
+  fun `color theme and per channel wallpapers persist independently and reset cleanly`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val repo = app.container.repository
+
+    runBlocking {
+      repo.setColorTheme(com.example.model.BeamColorTheme.ARCTIC_TITANIUM)
+      repo.setChannelWallpaperPreset(ChannelType.SMS, com.example.model.BeamWallpaperPreset.CYBER_GRID)
+      repo.setChannelWallpaperPreset(ChannelType.DISCORD, com.example.model.BeamWallpaperPreset.AURORA_WAVE)
+      repo.setChannelWallpaperDim(ChannelType.DISCORD, 0.7f)
+
+      val cfg = repo.customizationConfig.first()
+      assertEquals(com.example.model.BeamColorTheme.ARCTIC_TITANIUM, cfg.colorTheme)
+      assertTrue(cfg.colorTheme.isLight)
+      assertEquals(com.example.model.BeamWallpaperPreset.CYBER_GRID, cfg.wallpaperFor(ChannelType.SMS).preset)
+      assertEquals(com.example.model.BeamWallpaperPreset.AURORA_WAVE, cfg.wallpaperFor(ChannelType.DISCORD).preset)
+      assertEquals(0.7f, cfg.wallpaperFor(ChannelType.DISCORD).dimAlpha, 0.01f)
+      assertEquals(com.example.model.BeamWallpaperPreset.DEFAULT_HUD, cfg.wallpaperFor(ChannelType.EMAIL).preset)
+
+      // Reset SMS only; Discord wallpaper should stay intact
+      repo.resetChannelWallpaper(ChannelType.SMS)
+      val afterReset = repo.customizationConfig.first()
+      assertEquals(com.example.model.BeamWallpaperPreset.DEFAULT_HUD, afterReset.wallpaperFor(ChannelType.SMS).preset)
+      assertEquals(com.example.model.BeamWallpaperPreset.AURORA_WAVE, afterReset.wallpaperFor(ChannelType.DISCORD).preset)
+    }
+  }
+
+  @Test
+  fun `emoji and emoticon catalog supplies tokens and backspace handles surrogate pairs cleanly`() {
+    val faces = com.example.ui.components.EmojiEmoticonCatalog.itemsFor(
+      com.example.ui.components.EmojiEmoticonCategory.FACES,
+      com.example.ui.components.EmojiEmoticonCatalog.defaultRecents
+    )
+    val emoticons = com.example.ui.components.EmojiEmoticonCatalog.itemsFor(
+      com.example.ui.components.EmojiEmoticonCategory.EMOTICONS,
+      com.example.ui.components.EmojiEmoticonCatalog.defaultRecents
+    )
+    assertTrue(faces.isNotEmpty())
+    assertTrue(emoticons.any { it.contains(":-)") || it.contains("¯\\_(ツ)_/¯") })
+
+    // UTF-16 surrogate pair emoji should be deleted as a single unit
+    assertEquals("Hi ", com.example.ui.components.EmojiEmoticonCatalog.backspaceLastToken("Hi 🚀"))
+    // Emoji with variation selector-16 (U+FE0F) should be deleted cleanly
+    assertEquals("Go ", com.example.ui.components.EmojiEmoticonCatalog.backspaceLastToken("Go 🛰️"))
+    // Plain ASCII character
+    assertEquals("Bea", com.example.ui.components.EmojiEmoticonCatalog.backspaceLastToken("Beam"))
+    assertEquals("", com.example.ui.components.EmojiEmoticonCatalog.backspaceLastToken(""))
   }
 }

@@ -427,6 +427,46 @@ object SystemDispatchHelper {
         providerUri.toString() to destFile.length()
     }.getOrNull()
 
+    fun saveChannelWallpaperImage(
+        context: Context,
+        channel: ChannelType,
+        sourceUri: Uri
+    ): String? = runCatching {
+        val dir = File(context.filesDir, "beam_wallpapers").apply { mkdirs() }
+        val prefix = "wallpaper_${channel.name.lowercase()}_"
+        dir.listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { old ->
+            runCatching { old.delete() }
+        }
+        val mime = context.contentResolver.getType(sourceUri).orEmpty()
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            ?.takeIf { it.isNotBlank() } ?: "jpg"
+        val destFile = File(dir, "$prefix${System.currentTimeMillis()}.$ext")
+        val copied = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            FileOutputStream(destFile).use { output ->
+                val buffer = ByteArray(8192)
+                var total = 0L
+                val maxBytes = 15L * 1024L * 1024L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) break
+                    output.write(buffer, 0, read)
+                }
+                total
+            }
+        } ?: 0L
+        if (copied <= 0L || !destFile.exists() || destFile.length() <= 0L) {
+            runCatching { destFile.delete() }
+            return null
+        }
+        FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            destFile
+        ).toString()
+    }.getOrNull()
+
     fun resolveContactFromUri(context: Context, contactUri: Uri): RecipientInfo? {
         val direct = runCatching {
             context.contentResolver.query(

@@ -121,6 +121,11 @@ fun InboxScreen(
     val accentPrimary = MaterialTheme.colorScheme.primary
     val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
     val accentContainer = MaterialTheme.colorScheme.primaryContainer
+    val surf = MaterialTheme.colorScheme.surface
+    val card = MaterialTheme.colorScheme.surfaceVariant
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
     val chipShape = custom.shapeStyle.chipShape(5.dp)
     var showNewSheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -151,7 +156,7 @@ fun InboxScreen(
                     modifier = Modifier.testTag("new_beam_fab"),
                     shape = custom.shapeStyle.cardShape(10.dp),
                     containerColor = accentPrimary,
-                    contentColor = VoidBlack,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     icon = { Icon(Icons.Filled.AddComment, contentDescription = null) },
                     text = {
                         Text(
@@ -172,7 +177,7 @@ fun InboxScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                    containerColor = ObsidianSurface,
+                    containerColor = surf,
                     borderColor = accentPrimary.copy(alpha = 0.45f)
                 ) {
                     Image(
@@ -181,7 +186,7 @@ fun InboxScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .matchParentSize()
-                            .alpha(0.24f)
+                            .alpha(if (custom.colorTheme.isLight) 0.10f else 0.24f)
                     )
                     Row(
                         modifier = Modifier
@@ -199,7 +204,7 @@ fun InboxScreen(
                                 Text(
                                     text = stringResource(R.string.beam_wordmark),
                                     style = MaterialTheme.typography.headlineMedium,
-                                    color = PureWhite
+                                    color = onSurf
                                 )
                                 Surface(
                                     shape = chipShape,
@@ -218,7 +223,7 @@ fun InboxScreen(
                             Text(
                                 text = stringResource(R.string.beam_subtitle),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CoolGrey
+                                color = muted
                             )
                         }
 
@@ -259,7 +264,7 @@ fun InboxScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Shield,
                                     contentDescription = "Open Nexus Bridges",
-                                    tint = if (uiState.permissionStatus.isDefaultSmsApp) TealSignal else TitaniumWhite
+                                    tint = if (uiState.permissionStatus.isDefaultSmsApp) MaterialTheme.colorScheme.secondary else onSurf
                                 )
                             }
                         }
@@ -292,7 +297,7 @@ fun InboxScreen(
                                 Text(
                                     text = "Activate BEAM to send/receive SMS & MMS natively",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TitaniumWhite
+                                    color = onSurf
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
@@ -303,7 +308,7 @@ fun InboxScreen(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = accentPrimary,
-                                    contentColor = VoidBlack
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 )
                             ) {
                                 Text("ACTIVATE", style = MaterialTheme.typography.labelMedium)
@@ -321,7 +326,7 @@ fun InboxScreen(
                     trailingIcon = {
                         if (uiState.searchQuery.isNotEmpty()) {
                             IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = CoolGrey)
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = muted)
                             }
                         }
                     },
@@ -353,15 +358,15 @@ fun InboxScreen(
                                 Text(filter.label, style = MaterialTheme.typography.labelMedium)
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                containerColor = GunmetalCard,
-                                labelColor = TitaniumWhite,
+                                containerColor = card,
+                                labelColor = onSurf,
                                 selectedContainerColor = accentContainer,
                                 selectedLabelColor = accentPrimary
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = isSelected,
-                                borderColor = SteelHairline,
+                                borderColor = outline,
                                 selectedBorderColor = accentPrimary
                             )
                         )
@@ -485,16 +490,21 @@ private fun ConversationRowCard(
     val custom = LocalBeamCustomization.current
     val accentPrimary = MaterialTheme.colorScheme.primary
     val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
+    val cardColor = MaterialTheme.colorScheme.surfaceVariant
+    val elevated = MaterialTheme.colorScheme.surfaceContainerHigh
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
     val cardPad = when (custom.uiDensity) {
         BeamUiDensity.COMPACT -> 10.dp
         BeamUiDensity.STANDARD -> 14.dp
         BeamUiDensity.SPACIOUS -> 18.dp
     }
-    val accent = conversation.channelType.accentColor()
+    val accent = if (custom.colorTheme.isLight) accentPrimary else conversation.channelType.accentColor()
     val borderColor = when {
         isSelected -> accentPrimary
         conversation.unreadCount > 0 -> accentPrimary.copy(alpha = 0.6f)
-        else -> SteelHairline
+        else -> outline
     }
 
     CyberSurfaceCard(
@@ -502,7 +512,7 @@ private fun ConversationRowCard(
             .fillMaxWidth()
             .testTag("conversation_card_${conversation.id}")
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        containerColor = if (isSelected) SlateSurface else GunmetalCard,
+        containerColor = if (isSelected) elevated else cardColor,
         borderColor = borderColor,
         bracketColor = accent
     ) {
@@ -554,7 +564,7 @@ private fun ConversationRowCard(
                         Text(
                             text = conversation.title,
                             style = MaterialTheme.typography.titleMedium,
-                            color = PureWhite,
+                            color = onSurf,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -562,7 +572,7 @@ private fun ConversationRowCard(
                     Text(
                         text = formatRelativeTimestamp(conversation.lastMessageTimestamp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (conversation.unreadCount > 0) accentPrimary else CoolGrey
+                        color = if (conversation.unreadCount > 0) accentPrimary else muted
                     )
                 }
 
@@ -579,7 +589,7 @@ private fun ConversationRowCard(
                 Text(
                     text = conversation.lastMessagePreview.ifBlank { "Channel initialized" },
                     style = MaterialTheme.typography.bodySmall,
-                    color = TitaniumWhite,
+                    color = onSurf.copy(alpha = 0.86f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -593,7 +603,7 @@ private fun ConversationRowCard(
                         Text(
                             text = "GROUP • ${conversation.recipients.size}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CoolGrey
+                            color = muted
                         )
                     }
                     if (conversation.rcsCapabilitiesActive || conversation.channelType == ChannelType.RCS) {
@@ -623,7 +633,7 @@ private fun ConversationRowCard(
                             Text(
                                 text = "${conversation.unreadCount}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = VoidBlack,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -642,6 +652,10 @@ private fun EmptySignalGridCard(
 ) {
     val custom = LocalBeamCustomization.current
     val accentPrimary = MaterialTheme.colorScheme.primary
+    val cardColor = MaterialTheme.colorScheme.surfaceVariant
+    val elevated = MaterialTheme.colorScheme.surfaceContainerHigh
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val chipShape = custom.shapeStyle.chipShape(6.dp)
     Box(
         modifier = Modifier
@@ -651,7 +665,7 @@ private fun EmptySignalGridCard(
     ) {
         CyberSurfaceCard(
             modifier = Modifier.fillMaxWidth(),
-            containerColor = GunmetalCard,
+            containerColor = cardColor,
             borderColor = accentPrimary.copy(alpha = 0.5f)
         ) {
             Column(
@@ -663,12 +677,12 @@ private fun EmptySignalGridCard(
                 Text(
                     text = stringResource(R.string.empty_inbox_title),
                     style = MaterialTheme.typography.titleLarge,
-                    color = PureWhite
+                    color = onSurf
                 )
                 Text(
                     text = stringResource(R.string.empty_inbox_body),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = CoolGrey
+                    color = muted
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -677,7 +691,7 @@ private fun EmptySignalGridCard(
                         shape = chipShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accentPrimary,
-                            contentColor = VoidBlack
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
                         Text("START BEAM")
@@ -686,8 +700,8 @@ private fun EmptySignalGridCard(
                         onClick = onOpenNexus,
                         shape = chipShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SlateSurface,
-                            contentColor = PureWhite
+                            containerColor = elevated,
+                            contentColor = onSurf
                         )
                     ) {
                         Text("LINK NEXUS")

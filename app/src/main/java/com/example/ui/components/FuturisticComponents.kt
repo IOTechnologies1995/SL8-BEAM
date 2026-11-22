@@ -113,13 +113,16 @@ fun BeamHudBackground(
     val custom = LocalBeamCustomization.current
     val primaryGlow = MaterialTheme.colorScheme.primary
     val secondaryGlow = MaterialTheme.colorScheme.onPrimaryContainer
+    val bg = MaterialTheme.colorScheme.background
+    val surf = MaterialTheme.colorScheme.surface
+    val gridLine = MaterialTheme.colorScheme.outlineVariant
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(VoidBlack, ObsidianSurface, VoidBlack)
+                    colors = listOf(bg, surf, bg)
                 )
             )
     ) {
@@ -129,7 +132,7 @@ fun BeamHudBackground(
                 var x = 0f
                 while (x < size.width) {
                     drawLine(
-                        color = GridCarbon.copy(alpha = 0.52f),
+                        color = gridLine.copy(alpha = 0.52f),
                         start = Offset(x, 0f),
                         end = Offset(x, size.height),
                         strokeWidth = 0.8f
@@ -139,7 +142,7 @@ fun BeamHudBackground(
                 var y = 0f
                 while (y < size.height) {
                     drawLine(
-                        color = GridCarbon.copy(alpha = 0.42f),
+                        color = gridLine.copy(alpha = 0.42f),
                         start = Offset(0f, y),
                         end = Offset(size.width, y),
                         strokeWidth = 0.8f
@@ -203,8 +206,8 @@ fun BeamSignalOrb(
 fun CyberSurfaceCard(
     modifier: Modifier = Modifier,
     shape: Shape? = null,
-    containerColor: Color = GunmetalCard,
-    borderColor: Color = SteelHairline,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    borderColor: Color = MaterialTheme.colorScheme.outline,
     bracketColor: Color = MaterialTheme.colorScheme.primary,
     showBrackets: Boolean = true,
     onClick: (() -> Unit)? = null,
@@ -262,7 +265,14 @@ fun ProtocolBadge(
     modifier: Modifier = Modifier,
     compact: Boolean = false
 ) {
-    val accent = channelType.accentColor()
+    val isLight = LocalBeamCustomization.current.colorTheme.isLight
+    val accent = if (isLight && channelType == ChannelType.EMAIL) {
+        MaterialTheme.colorScheme.onSurface
+    } else if (isLight) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        channelType.accentColor()
+    }
     val shape = CutCornerShape(topStart = 5.dp, bottomEnd = 5.dp)
     Surface(
         modifier = modifier,
@@ -301,13 +311,18 @@ fun AttachmentChip(
     onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val accent = MaterialTheme.colorScheme.primary
+    val surf = MaterialTheme.colorScheme.surface
+    val elevated = MaterialTheme.colorScheme.surfaceContainerHigh
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val shape = CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp)
     Surface(
         modifier = modifier
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = shape,
-        color = SlateSurface,
-        border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f))
+        color = elevated,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -320,14 +335,14 @@ fun AttachmentChip(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CutCornerShape(4.dp))
-                        .background(ObsidianSurface)
-                        .border(BorderStroke(1.dp, CyanPulse.copy(alpha = 0.4f)), CutCornerShape(4.dp)),
+                        .background(surf)
+                        .border(BorderStroke(1.dp, accent.copy(alpha = 0.4f)), CutCornerShape(4.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Image,
                         contentDescription = null,
-                        tint = CyanPulse.copy(alpha = 0.65f),
+                        tint = accent.copy(alpha = 0.65f),
                         modifier = Modifier.size(18.dp)
                     )
                     AsyncImage(
@@ -346,8 +361,8 @@ fun AttachmentChip(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CutCornerShape(4.dp))
-                        .background(ObsidianSurface)
-                        .border(BorderStroke(1.dp, CyanPulse.copy(alpha = 0.45f)), CutCornerShape(4.dp)),
+                        .background(surf)
+                        .border(BorderStroke(1.dp, accent.copy(alpha = 0.45f)), CutCornerShape(4.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (videoFrame != null) {
@@ -361,7 +376,7 @@ fun AttachmentChip(
                         Icon(
                             imageVector = Icons.Filled.Videocam,
                             contentDescription = null,
-                            tint = CyanPulse.copy(alpha = 0.55f),
+                            tint = accent.copy(alpha = 0.55f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -374,7 +389,7 @@ fun AttachmentChip(
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = null,
-                            tint = CyanPulse,
+                            tint = accent,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -383,7 +398,7 @@ fun AttachmentChip(
                 Icon(
                     imageVector = Icons.Filled.AttachFile,
                     contentDescription = null,
-                    tint = CyanPulse,
+                    tint = accent,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -391,14 +406,14 @@ fun AttachmentChip(
                 Text(
                     text = attachment.displayName,
                     style = MaterialTheme.typography.labelSmall,
-                    color = PureWhite,
+                    color = onSurf,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = formatFileSize(attachment.sizeBytes),
                     style = MaterialTheme.typography.labelSmall,
-                    color = CoolGrey
+                    color = muted
                 )
             }
             if (onRemove != null) {
@@ -409,7 +424,7 @@ fun AttachmentChip(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Remove attachment",
-                        tint = TitaniumWhite,
+                        tint = onSurf,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -574,17 +589,17 @@ fun ScheduleBeamDialog(
 
 @Composable
 fun beamFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = PureWhite,
-    unfocusedTextColor = TitaniumWhite,
-    focusedContainerColor = ObsidianSurface,
-    unfocusedContainerColor = ObsidianSurface,
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
     focusedBorderColor = MaterialTheme.colorScheme.primary,
-    unfocusedBorderColor = SteelHairline,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
     cursorColor = MaterialTheme.colorScheme.primary,
     focusedLabelColor = MaterialTheme.colorScheme.primary,
-    unfocusedLabelColor = CoolGrey,
-    focusedPlaceholderColor = CoolGrey,
-    unfocusedPlaceholderColor = CoolGrey
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
 )
 
 fun formatRelativeTimestamp(timestamp: Long): String {

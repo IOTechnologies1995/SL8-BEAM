@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +83,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.dispatch.PermissionHelper
 import com.example.data.local.BeamJson
 import com.example.model.BeamAccentPreset
+import com.example.model.BeamColorTheme
 import com.example.model.BeamCustomizationConfig
 import com.example.model.BeamNotificationStyle
 import com.example.model.BeamShapeStyle
@@ -91,6 +93,7 @@ import com.example.model.ChannelType
 import com.example.model.EmailBridgeConfig
 import com.example.model.EmailPreset
 import com.example.ui.components.BeamHudBackground
+import com.example.ui.components.ChannelWallpaperCustomizerContent
 import com.example.ui.components.CyberSurfaceCard
 import com.example.ui.components.ProtocolBadge
 import com.example.ui.components.beamFieldColors
@@ -125,6 +128,11 @@ fun NexusScreen(
     val accentPrimary = MaterialTheme.colorScheme.primary
     val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
     val accentContainer = MaterialTheme.colorScheme.primaryContainer
+    val surf = MaterialTheme.colorScheme.surface
+    val elevated = MaterialTheme.colorScheme.surfaceContainerHigh
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeSection by rememberSaveable { mutableStateOf(initialSection) }
@@ -249,7 +257,7 @@ fun NexusScreen(
                 item {
                     CyberSurfaceCard(
                         modifier = Modifier.fillMaxWidth(),
-                        containerColor = ObsidianSurface,
+                        containerColor = surf,
                         borderColor = accentPrimary.copy(alpha = 0.5f)
                     ) {
                         Column(
@@ -277,11 +285,11 @@ fun NexusScreen(
                                             "NEXUS PROTOCOL BRIDGES"
                                         },
                                         style = MaterialTheme.typography.titleLarge,
-                                        color = PureWhite
+                                        color = onSurf
                                     )
                                     Text(
                                         text = if (activeSection == "CUSTOMIZER") {
-                                            "HUD Accent • Corner Geometry • Acoustic Tones • Notifications"
+                                            "Color Themes • Channel Wallpapers • Geometry • Tones • Alerts"
                                         } else {
                                             "Default SMS Role • RCS Handoff • Email SMTP/IMAP • Discord • Messenger"
                                         },
@@ -307,7 +315,7 @@ fun NexusScreen(
                                         Icon(
                                             Icons.Filled.Shield,
                                             contentDescription = null,
-                                            tint = if (bridgesSelected) accentPrimary else CoolGrey,
+                                            tint = if (bridgesSelected) accentPrimary else muted,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     },
@@ -319,15 +327,15 @@ fun NexusScreen(
                                         )
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = SlateSurface,
-                                        labelColor = TitaniumWhite,
+                                        containerColor = elevated,
+                                        labelColor = onSurf,
                                         selectedContainerColor = accentContainer,
                                         selectedLabelColor = accentPrimary
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
                                         enabled = true,
                                         selected = bridgesSelected,
-                                        borderColor = SteelHairline,
+                                        borderColor = outline,
                                         selectedBorderColor = accentPrimary
                                     )
                                 )
@@ -342,7 +350,7 @@ fun NexusScreen(
                                         Icon(
                                             Icons.Filled.Tune,
                                             contentDescription = null,
-                                            tint = if (!bridgesSelected) accentPrimary else CoolGrey,
+                                            tint = if (!bridgesSelected) accentPrimary else muted,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     },
@@ -354,15 +362,15 @@ fun NexusScreen(
                                         )
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = SlateSurface,
-                                        labelColor = TitaniumWhite,
+                                        containerColor = elevated,
+                                        labelColor = onSurf,
                                         selectedContainerColor = accentContainer,
                                         selectedLabelColor = accentPrimary
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
                                         enabled = true,
                                         selected = !bridgesSelected,
-                                        borderColor = SteelHairline,
+                                        borderColor = outline,
                                         selectedBorderColor = accentPrimary
                                     )
                                 )
@@ -378,27 +386,112 @@ fun NexusScreen(
                             title = "LIVE HUD PREVIEW",
                             icon = Icons.Filled.Palette,
                             accent = accentPrimary,
-                            statusText = "${custom.accentPreset.label} • ${custom.shapeStyle.label} • ${custom.uiDensity.label}",
+                            statusText = "${custom.colorTheme.label} • ${custom.accentPreset.label} • ${custom.shapeStyle.label}",
                             isOnline = true
                         ) {
                             LiveCustomizerPreviewCard(custom = uiState.customization)
                         }
                     }
 
-                    // UI Choices
+                    // Color Themes & UI Geometry
                     item {
                         val cfg = uiState.customization
                         BridgeSectionCard(
-                            title = "UI APPEARANCE & GEOMETRY",
-                            icon = Icons.Filled.Tune,
+                            title = "COLOR THEMES & UI APPEARANCE",
+                            icon = Icons.Filled.Palette,
                             accent = accentPrimary,
-                            statusText = "${cfg.accentPreset.label} accent active",
+                            statusText = "${cfg.colorTheme.label} (${if (cfg.colorTheme.isLight) "Light" else "Dark"})",
                             isOnline = true
                         ) {
                             Text(
-                                text = "HUD ACCENT COLOR",
+                                text = "COLOR THEMES",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CoolGrey
+                                color = muted
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BeamColorTheme.entries.forEach { themeOption ->
+                                    val selected = cfg.colorTheme == themeOption
+                                    val themeBg = Color(themeOption.backgroundHex)
+                                    val themeCard = Color(themeOption.cardHex)
+                                    val themeAccent = Color(themeOption.recommendedAccent.primaryHex)
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(chipShape)
+                                            .clickable { viewModel.setColorTheme(themeOption) }
+                                            .testTag("customizer_theme_${themeOption.name.lowercase()}"),
+                                        shape = chipShape,
+                                        color = if (selected) accentContainer else surf,
+                                        border = BorderStroke(
+                                            if (selected) 1.5.dp else 1.dp,
+                                            if (selected) accentPrimary else outline
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            // Dual-tone surface + accent palette swatch
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(chipShape)
+                                                    .background(themeBg)
+                                                    .border(BorderStroke(1.dp, themeAccent.copy(alpha = 0.8f)), chipShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(themeCard)
+                                                        .border(BorderStroke(2.dp, themeAccent), CircleShape)
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = themeOption.label,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = if (selected) accentPrimary else onSurf,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = if (themeOption.isLight) "LIGHT" else "DARK",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = muted
+                                                    )
+                                                }
+                                                Text(
+                                                    text = themeOption.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = muted
+                                                )
+                                            }
+                                            if (selected) {
+                                                Icon(
+                                                    Icons.Filled.CheckCircle,
+                                                    contentDescription = "Selected color theme",
+                                                    tint = accentPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "HUD ACCENT OVERRIDE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = muted
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -418,22 +511,23 @@ fun NexusScreen(
                                                     .size(12.dp)
                                                     .clip(CircleShape)
                                                     .background(swatchColor)
+                                                    .border(BorderStroke(0.5.dp, outline), CircleShape)
                                             )
                                         },
                                         label = {
                                             Text(preset.label, style = MaterialTheme.typography.labelSmall)
                                         },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = SlateSurface,
-                                            labelColor = TitaniumWhite,
-                                            selectedContainerColor = Color(preset.deepContainerHex),
-                                            selectedLabelColor = swatchColor
+                                            containerColor = elevated,
+                                            labelColor = onSurf,
+                                            selectedContainerColor = accentContainer,
+                                            selectedLabelColor = accentPrimary
                                         ),
                                         border = FilterChipDefaults.filterChipBorder(
                                             enabled = true,
                                             selected = selected,
-                                            borderColor = SteelHairline,
-                                            selectedBorderColor = swatchColor
+                                            borderColor = outline,
+                                            selectedBorderColor = accentPrimary
                                         )
                                     )
                                 }
@@ -443,7 +537,7 @@ fun NexusScreen(
                             Text(
                                 text = "CORNER GEOMETRY",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CoolGrey
+                                color = muted
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -462,15 +556,15 @@ fun NexusScreen(
                                             Text(style.label, style = MaterialTheme.typography.labelSmall)
                                         },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = SlateSurface,
-                                            labelColor = TitaniumWhite,
+                                            containerColor = elevated,
+                                            labelColor = onSurf,
                                             selectedContainerColor = accentContainer,
                                             selectedLabelColor = accentPrimary
                                         ),
                                         border = FilterChipDefaults.filterChipBorder(
                                             enabled = true,
                                             selected = selected,
-                                            borderColor = SteelHairline,
+                                            borderColor = outline,
                                             selectedBorderColor = accentPrimary
                                         )
                                     )
@@ -481,7 +575,7 @@ fun NexusScreen(
                             Text(
                                 text = "LAYOUT DENSITY",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CoolGrey
+                                color = muted
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -500,15 +594,15 @@ fun NexusScreen(
                                             Text(density.label, style = MaterialTheme.typography.labelSmall)
                                         },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = SlateSurface,
-                                            labelColor = TitaniumWhite,
+                                            containerColor = elevated,
+                                            labelColor = onSurf,
                                             selectedContainerColor = accentContainer,
                                             selectedLabelColor = accentPrimary
                                         ),
                                         border = FilterChipDefaults.filterChipBorder(
                                             enabled = true,
                                             selected = selected,
-                                            borderColor = SteelHairline,
+                                            borderColor = outline,
                                             selectedBorderColor = accentPrimary
                                         )
                                     )
@@ -517,8 +611,8 @@ fun NexusScreen(
 
                             CyberSurfaceCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                containerColor = ObsidianSurface,
-                                borderColor = SteelHairline
+                                containerColor = surf,
+                                borderColor = outline
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -531,12 +625,12 @@ fun NexusScreen(
                                         Text(
                                             text = "HUD Tactical Matrix Grid",
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = PureWhite
+                                            color = onSurf
                                         )
                                         Text(
                                             text = "Render precision wireframe grid and atmospheric glow behind feeds",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = CoolGrey
+                                            color = muted
                                         )
                                     }
                                     Switch(
@@ -544,12 +638,37 @@ fun NexusScreen(
                                         onCheckedChange = viewModel::setShowHudGrid,
                                         modifier = Modifier.testTag("customizer_hud_grid_switch"),
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = VoidBlack,
+                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                             checkedTrackColor = accentPrimary
                                         )
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Per-Channel Wallpapers
+                    item {
+                        val cfg = uiState.customization
+                        val customCount = cfg.channelWallpapers.size
+                        BridgeSectionCard(
+                            title = "CHAT CHANNEL WALLPAPERS",
+                            icon = Icons.Filled.Wallpaper,
+                            accent = accentPrimary,
+                            statusText = if (customCount == 0) {
+                                "Customize SMS, MMS, RCS, Email, Discord & Messenger separately"
+                            } else {
+                                "$customCount channel(s) using custom wallpaper"
+                            },
+                            isOnline = customCount > 0
+                        ) {
+                            ChannelWallpaperCustomizerContent(
+                                customization = cfg,
+                                onSelectPreset = viewModel::setChannelWallpaperPreset,
+                                onPickPhoto = viewModel::setChannelWallpaperFromUri,
+                                onDimChanged = viewModel::setChannelWallpaperDim,
+                                onReset = viewModel::resetChannelWallpaper
+                            )
                         }
                     }
 
@@ -573,10 +692,10 @@ fun NexusScreen(
                                             .clickable { viewModel.setToneStyle(tone) }
                                             .testTag("customizer_tone_${tone.name.lowercase()}"),
                                         shape = chipShape,
-                                        color = if (selected) accentContainer else ObsidianSurface,
+                                        color = if (selected) accentContainer else surf,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (selected) accentPrimary else SteelHairline
+                                            if (selected) accentPrimary else outline
                                         )
                                     ) {
                                         Row(
@@ -590,13 +709,13 @@ fun NexusScreen(
                                                 Text(
                                                     text = tone.label,
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    color = if (selected) accentPrimary else PureWhite,
+                                                    color = if (selected) accentPrimary else onSurf,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
                                                     text = tone.description,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = CoolGrey
+                                                    color = muted
                                                 )
                                             }
                                             if (selected) {
@@ -664,10 +783,10 @@ fun NexusScreen(
                                             .clickable { viewModel.setNotificationStyle(style) }
                                             .testTag("customizer_notif_${style.name.lowercase()}"),
                                         shape = chipShape,
-                                        color = if (selected) accentContainer else ObsidianSurface,
+                                        color = if (selected) accentContainer else surf,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (selected) accentPrimary else SteelHairline
+                                            if (selected) accentPrimary else outline
                                         )
                                     ) {
                                         Row(
@@ -681,13 +800,13 @@ fun NexusScreen(
                                                 Text(
                                                     text = style.label,
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    color = if (selected) accentPrimary else PureWhite,
+                                                    color = if (selected) accentPrimary else onSurf,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
                                                     text = style.description,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = CoolGrey
+                                                    color = muted
                                                 )
                                             }
                                             if (selected) {
@@ -705,8 +824,8 @@ fun NexusScreen(
 
                             CyberSurfaceCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                containerColor = ObsidianSurface,
-                                borderColor = SteelHairline
+                                containerColor = surf,
+                                borderColor = outline
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -719,12 +838,12 @@ fun NexusScreen(
                                         Text(
                                             text = "Inline Quick Reply",
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = PureWhite
+                                            color = onSurf
                                         )
                                         Text(
                                             text = "Reply directly from incoming notification banners without opening BEAM",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = CoolGrey
+                                            color = muted
                                         )
                                     }
                                     Switch(
@@ -732,7 +851,7 @@ fun NexusScreen(
                                         onCheckedChange = viewModel::setNotificationQuickReplyEnabled,
                                         modifier = Modifier.testTag("customizer_quick_reply_switch"),
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = VoidBlack,
+                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                             checkedTrackColor = accentPrimary
                                         )
                                     )
@@ -741,8 +860,8 @@ fun NexusScreen(
 
                             CyberSurfaceCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                containerColor = ObsidianSurface,
-                                borderColor = SteelHairline
+                                containerColor = surf,
+                                borderColor = outline
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -753,7 +872,7 @@ fun NexusScreen(
                                     Text(
                                         text = "Notification Alert Audio",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = PureWhite
+                                        color = onSurf
                                     )
                                     Text(
                                         text = if (cfg.notificationRingtoneUri.isNullOrBlank()) {
@@ -807,8 +926,8 @@ fun NexusScreen(
 
                             CyberSurfaceCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                containerColor = ObsidianSurface,
-                                borderColor = SteelHairline
+                                containerColor = surf,
+                                borderColor = outline
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -821,12 +940,12 @@ fun NexusScreen(
                                         Text(
                                             text = "Haptic Pulse Vibration",
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = PureWhite
+                                            color = onSurf
                                         )
                                         Text(
                                             text = "Trigger tactile vibration pattern on incoming banners",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = CoolGrey
+                                            color = muted
                                         )
                                     }
                                     Switch(
@@ -834,7 +953,7 @@ fun NexusScreen(
                                         onCheckedChange = viewModel::setNotificationVibrate,
                                         modifier = Modifier.testTag("customizer_vibrate_switch"),
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = VoidBlack,
+                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                             checkedTrackColor = accentPrimary
                                         )
                                     )
@@ -849,7 +968,7 @@ fun NexusScreen(
                                 shape = chipShape,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = accentPrimary,
-                                    contentColor = VoidBlack
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 )
                             ) {
                                 Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1413,8 +1532,12 @@ fun NexusScreen(
 
 @Composable
 private fun LiveCustomizerPreviewCard(custom: BeamCustomizationConfig) {
-    val accent = Color(custom.accentPreset.primaryHex)
-    val deepContainer = Color(custom.accentPreset.deepContainerHex)
+    val accent = MaterialTheme.colorScheme.primary
+    val deepContainer = MaterialTheme.colorScheme.primaryContainer
+    val surf = MaterialTheme.colorScheme.surface
+    val cardColor = MaterialTheme.colorScheme.surfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
+    val onSurf = MaterialTheme.colorScheme.onSurface
     val bubbleShape = custom.shapeStyle.cardShape(10.dp)
     val bubblePaddingV = when (custom.uiDensity) {
         BeamUiDensity.COMPACT -> 6.dp
@@ -1426,8 +1549,8 @@ private fun LiveCustomizerPreviewCard(custom: BeamCustomizationConfig) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(custom.shapeStyle.cardShape(8.dp))
-            .background(ObsidianSurface)
-            .border(BorderStroke(1.dp, SteelHairline), custom.shapeStyle.cardShape(8.dp))
+            .background(surf)
+            .border(BorderStroke(1.dp, outline), custom.shapeStyle.cardShape(8.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1435,8 +1558,8 @@ private fun LiveCustomizerPreviewCard(custom: BeamCustomizationConfig) {
         Column(
             modifier = Modifier
                 .clip(bubbleShape)
-                .background(GunmetalCard)
-                .border(BorderStroke(1.dp, SteelHairline), bubbleShape)
+                .background(cardColor)
+                .border(BorderStroke(1.dp, outline), bubbleShape)
                 .padding(horizontal = 12.dp, vertical = bubblePaddingV),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -1447,9 +1570,9 @@ private fun LiveCustomizerPreviewCard(custom: BeamCustomizationConfig) {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Telemetry nominal. Custom HUD styles synchronized.",
+                text = "Telemetry nominal. ${custom.colorTheme.label} synchronized.",
                 style = MaterialTheme.typography.bodySmall,
-                color = PureWhite
+                color = onSurf
             )
             ProtocolBadge(channelType = ChannelType.SMS, compact = true)
         }
@@ -1468,9 +1591,9 @@ private fun LiveCustomizerPreviewCard(custom: BeamCustomizationConfig) {
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Copy that — transmitting on ${custom.toneStyle.label}.",
+                    text = "Copy that 🚀 — transmitting on ${custom.toneStyle.label}.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = PureWhite
+                    color = onSurf
                 )
                 Text(
                     text = "TRANSMITTED • ${custom.notificationStyle.label}",
@@ -1491,10 +1614,16 @@ private fun BridgeSectionCard(
     isOnline: Boolean,
     content: @Composable () -> Unit
 ) {
+    val cardColor = MaterialTheme.colorScheme.surfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val onlineAccent = MaterialTheme.colorScheme.secondary
+
     CyberSurfaceCard(
         modifier = Modifier.fillMaxWidth(),
-        containerColor = GunmetalCard,
-        borderColor = if (isOnline) accent.copy(alpha = 0.65f) else SteelHairline,
+        containerColor = cardColor,
+        borderColor = if (isOnline) accent.copy(alpha = 0.65f) else outline,
         bracketColor = accent
     ) {
         Column(
@@ -1518,13 +1647,13 @@ private fun BridgeSectionCard(
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleSmall,
-                            color = PureWhite,
+                            color = onSurf,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = statusText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isOnline) TealSignal else CoolGrey
+                            color = if (isOnline) onlineAccent else muted
                         )
                     }
                 }
@@ -1532,7 +1661,7 @@ private fun BridgeSectionCard(
                     Icon(
                         Icons.Filled.CheckCircle,
                         contentDescription = "Connected",
-                        tint = TealSignal,
+                        tint = onlineAccent,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1548,21 +1677,25 @@ private fun TelemetryRow(label: String, value: String, healthy: Boolean) {
     val accentPrimary = MaterialTheme.colorScheme.primary
     val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
     val accentContainer = MaterialTheme.colorScheme.primaryContainer
+    val elevated = MaterialTheme.colorScheme.surfaceContainerHigh
+    val outline = MaterialTheme.colorScheme.outline
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodySmall, color = CoolGrey)
+        Text(text = label, style = MaterialTheme.typography.bodySmall, color = muted)
         Surface(
             shape = custom.shapeStyle.chipShape(4.dp),
-            color = if (healthy) accentContainer else SlateSurface,
-            border = BorderStroke(1.dp, if (healthy) accentPrimary.copy(alpha = 0.5f) else SteelHairline)
+            color = if (healthy) accentContainer else elevated,
+            border = BorderStroke(1.dp, if (healthy) accentPrimary.copy(alpha = 0.5f) else outline)
         ) {
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (healthy) accentSoft else TitaniumWhite,
+                color = if (healthy) accentSoft else onSurf,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
             )
         }

@@ -5,13 +5,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.model.BeamAccentPreset
 import com.example.model.BeamCustomizationConfig
 import com.example.model.BeamShapeStyle
 
@@ -34,41 +37,93 @@ fun BeamTheme(
     customization: BeamCustomizationConfig = BeamCustomizationConfig(),
     content: @Composable () -> Unit
 ) {
-    val accent = Color(customization.accentPreset.primaryHex)
-    val accentSoft = Color(customization.accentPreset.secondaryHex)
-    val accentContainer = Color(customization.accentPreset.deepContainerHex)
+    val theme = customization.colorTheme
+    val rawAccent = Color(customization.accentPreset.primaryHex)
+    val rawAccentSoft = Color(customization.accentPreset.secondaryHex)
+    val rawAccentContainer = Color(customization.accentPreset.deepContainerHex)
 
-    val dynamicScheme = darkColorScheme(
-        primary = accent,
-        onPrimary = VoidBlack,
-        primaryContainer = accentContainer,
-        onPrimaryContainer = accentSoft,
-        secondary = TealSignal,
-        onSecondary = VoidBlack,
-        secondaryContainer = SlateSurface,
-        onSecondaryContainer = TitaniumWhite,
-        tertiary = PureWhite,
-        onTertiary = VoidBlack,
-        tertiaryContainer = GunmetalCard,
-        onTertiaryContainer = PureWhite,
-        background = VoidBlack,
-        onBackground = PureWhite,
-        surface = ObsidianSurface,
-        onSurface = PureWhite,
-        surfaceVariant = GunmetalCard,
-        onSurfaceVariant = CoolGrey,
-        surfaceContainerLowest = VoidBlack,
-        surfaceContainerLow = ObsidianSurface,
-        surfaceContainer = GunmetalCard,
-        surfaceContainerHigh = SlateSurface,
-        surfaceContainerHighest = SteelHairline,
-        outline = SteelHairline,
-        outlineVariant = GridCarbon,
-        error = ErrorCrimson,
-        onError = PureWhite,
-        errorContainer = ErrorContainerDark,
-        onErrorContainer = ErrorCrimson
-    )
+    val bg = Color(theme.backgroundHex)
+    val surf = Color(theme.surfaceHex)
+    val card = Color(theme.cardHex)
+    val elevated = Color(theme.elevatedHex)
+    val outline = Color(theme.outlineHex)
+    val grid = Color(theme.gridLineHex)
+    val onSurf = Color(theme.onSurfaceHex)
+    val onSurfMuted = Color(theme.onSurfaceMutedHex)
+
+    val dynamicScheme = if (theme.isLight) {
+        // Ensure accent colors stay crisp and high-contrast on light laboratory surfaces
+        val lightPrimary = if (customization.accentPreset == BeamAccentPreset.STEALTH_WHITE) {
+            Color(0xFF102030)
+        } else {
+            lerp(rawAccent, Color(0xFF061626), 0.34f)
+        }
+        val lightPrimaryContainer = lerp(lightPrimary, PureWhite, 0.80f)
+        val lightOnPrimaryContainer = lerp(lightPrimary, Color(0xFF04101C), 0.45f)
+        lightColorScheme(
+            primary = lightPrimary,
+            onPrimary = PureWhite,
+            primaryContainer = lightPrimaryContainer,
+            onPrimaryContainer = lightOnPrimaryContainer,
+            secondary = Color(0xFF007A5A),
+            onSecondary = PureWhite,
+            secondaryContainer = elevated,
+            onSecondaryContainer = onSurf,
+            tertiary = onSurf,
+            onTertiary = PureWhite,
+            tertiaryContainer = card,
+            onTertiaryContainer = onSurf,
+            background = bg,
+            onBackground = onSurf,
+            surface = surf,
+            onSurface = onSurf,
+            surfaceVariant = card,
+            onSurfaceVariant = onSurfMuted,
+            surfaceContainerLowest = surf,
+            surfaceContainerLow = bg,
+            surfaceContainer = card,
+            surfaceContainerHigh = elevated,
+            surfaceContainerHighest = outline,
+            outline = outline,
+            outlineVariant = grid,
+            error = Color(0xFFC81E45),
+            onError = PureWhite,
+            errorContainer = Color(0xFFFFDCE4),
+            onErrorContainer = Color(0xFF8C0F2C)
+        )
+    } else {
+        darkColorScheme(
+            primary = rawAccent,
+            onPrimary = VoidBlack,
+            primaryContainer = rawAccentContainer,
+            onPrimaryContainer = rawAccentSoft,
+            secondary = TealSignal,
+            onSecondary = VoidBlack,
+            secondaryContainer = elevated,
+            onSecondaryContainer = onSurf,
+            tertiary = onSurf,
+            onTertiary = bg,
+            tertiaryContainer = card,
+            onTertiaryContainer = onSurf,
+            background = bg,
+            onBackground = onSurf,
+            surface = surf,
+            onSurface = onSurf,
+            surfaceVariant = card,
+            onSurfaceVariant = onSurfMuted,
+            surfaceContainerLowest = bg,
+            surfaceContainerLow = surf,
+            surfaceContainer = card,
+            surfaceContainerHigh = elevated,
+            surfaceContainerHighest = outline,
+            outline = outline,
+            outlineVariant = grid,
+            error = ErrorCrimson,
+            onError = PureWhite,
+            errorContainer = ErrorContainerDark,
+            onErrorContainer = ErrorCrimson
+        )
+    }
 
     val dynamicShapes = when (customization.shapeStyle) {
         BeamShapeStyle.SHARP_CUT -> Shapes(

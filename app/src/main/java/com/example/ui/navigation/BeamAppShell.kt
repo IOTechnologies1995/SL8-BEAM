@@ -109,6 +109,11 @@ fun BeamAppShell(
     val currentDest = TopDestination.valueOf(activeTab)
     val accentPrimary = MaterialTheme.colorScheme.primary
     val accentContainer = MaterialTheme.colorScheme.primaryContainer
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val cardColor = MaterialTheme.colorScheme.surfaceVariant
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpanded = maxWidth >= 840.dp
@@ -117,8 +122,8 @@ fun BeamAppShell(
         if (showNavRail) {
             Row(modifier = Modifier.fillMaxSize()) {
                 NavigationRail(
-                    containerColor = ObsidianSurface,
-                    contentColor = PureWhite,
+                    containerColor = surfaceColor,
+                    contentColor = onSurf,
                     header = {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -154,13 +159,13 @@ fun BeamAppShell(
                                 selectedIconColor = accentPrimary,
                                 selectedTextColor = accentPrimary,
                                 indicatorColor = accentContainer,
-                                unselectedIconColor = CoolGrey,
-                                unselectedTextColor = CoolGrey
+                                unselectedIconColor = muted,
+                                unselectedTextColor = muted
                             )
                         )
                     }
                 }
-                VerticalDivider(color = SteelHairline)
+                VerticalDivider(color = outline)
 
                 Box(modifier = Modifier.weight(1f)) {
                     when (currentDest) {
@@ -181,7 +186,7 @@ fun BeamAppShell(
                                         },
                                         modifier = Modifier.weight(0.44f)
                                     )
-                                    VerticalDivider(color = SteelHairline)
+                                    VerticalDivider(color = outline)
                                     val convId = selectedConversationId
                                     if (convId != null) {
                                         val chatVm: ChatViewModel = viewModel(
@@ -207,7 +212,7 @@ fun BeamAppShell(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 CyberSurfaceCard(
-                                                    containerColor = GunmetalCard,
+                                                    containerColor = cardColor,
                                                     borderColor = accentPrimary.copy(alpha = 0.45f),
                                                     shape = CutCornerShape(12.dp)
                                                 ) {
@@ -219,13 +224,13 @@ fun BeamAppShell(
                                                         Text(
                                                             text = "Select a transmission node",
                                                             style = MaterialTheme.typography.titleLarge,
-                                                            color = PureWhite,
+                                                            color = onSurf,
                                                             modifier = Modifier.padding(top = 12.dp)
                                                         )
                                                         Text(
                                                             text = "Open any SMS, MMS, RCS, Email, Discord, or Messenger thread from the left pane.",
                                                             style = MaterialTheme.typography.bodyMedium,
-                                                            color = CoolGrey,
+                                                            color = muted,
                                                             modifier = Modifier.padding(top = 6.dp)
                                                         )
                                                     }
@@ -295,13 +300,13 @@ fun BeamAppShell(
             } else {
                 Scaffold(
                     contentWindowInsets = WindowInsets.safeDrawing,
-                    containerColor = ObsidianSurface,
+                    containerColor = surfaceColor,
                     bottomBar = {
                         Column {
-                            HorizontalDivider(color = SteelHairline)
+                            HorizontalDivider(color = outline)
                             NavigationBar(
-                                containerColor = ObsidianSurface,
-                                contentColor = PureWhite
+                                containerColor = surfaceColor,
+                                contentColor = onSurf
                             ) {
                                 TopDestination.entries.forEach { dest ->
                                     val selected = currentDest == dest
@@ -330,8 +335,8 @@ fun BeamAppShell(
                                             selectedIconColor = accentPrimary,
                                             selectedTextColor = accentPrimary,
                                             indicatorColor = accentContainer,
-                                            unselectedIconColor = CoolGrey,
-                                            unselectedTextColor = CoolGrey
+                                            unselectedIconColor = muted,
+                                            unselectedTextColor = muted
                                         )
                                     )
                                 }

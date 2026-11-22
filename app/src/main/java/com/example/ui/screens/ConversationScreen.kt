@@ -6,6 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,13 +43,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,7 +101,9 @@ import com.example.model.ChannelType
 import com.example.model.MessageDeliveryStatus
 import com.example.model.RecipientInfo
 import com.example.ui.components.AttachmentChip
-import com.example.ui.components.BeamHudBackground
+import com.example.ui.components.ChannelWallpaperBackground
+import com.example.ui.components.ChannelWallpaperPickerDialog
+import com.example.ui.components.EmojiEmoticonTray
 import com.example.ui.components.PhotoLightboxDialog
 import com.example.ui.components.ProtocolBadge
 import com.example.ui.components.ScheduleBeamDialog
@@ -128,24 +137,36 @@ fun ConversationScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (showBackButton) {
-        BackHandler(onBack = onBack)
-    }
-
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val custom = LocalBeamCustomization.current
     val accentPrimary = MaterialTheme.colorScheme.primary
     val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
+    val surf = MaterialTheme.colorScheme.surface
+    val cardColor = MaterialTheme.colorScheme.surfaceVariant
+    val elevated = MaterialTheme.colorScheme.surfaceContainerHigh
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
     val chipShape = custom.shapeStyle.chipShape(5.dp)
     val conv = uiState.conversation
+    val activeChannel = conv?.channelType ?: ChannelType.SMS
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var showAttachMenu by remember { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
     var showRecipientsDialog by remember { mutableStateOf(false) }
+    var showWallpaperDialog by remember { mutableStateOf(false) }
+    var showEmojiTray by remember { mutableStateOf(false) }
     var previewPhotoAttachment by remember { mutableStateOf<AttachmentItem?>(null) }
     var previewVideoAttachment by remember { mutableStateOf<AttachmentItem?>(null) }
+
+    if (showEmojiTray) {
+        BackHandler { showEmojiTray = false }
+    } else if (showBackButton) {
+        BackHandler(onBack = onBack)
+    }
 
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
@@ -171,7 +192,10 @@ fun ConversationScreen(
         }
     }
 
-    BeamHudBackground(modifier = modifier) {
+    ChannelWallpaperBackground(
+        channelType = activeChannel,
+        modifier = modifier
+    ) {
         Scaffold(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -184,8 +208,8 @@ fun ConversationScreen(
             ) {
                 // Top Sharp HUD Header
                 Surface(
-                    color = ObsidianSurface.copy(alpha = 0.96f),
-                    border = BorderStroke(1.dp, SteelHairline)
+                    color = surf.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, outline)
                 ) {
                     Column(
                         modifier = Modifier
@@ -196,7 +220,7 @@ fun ConversationScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (showBackButton) {
                                 IconButton(
@@ -214,7 +238,7 @@ fun ConversationScreen(
                                 Text(
                                     text = conv?.title ?: "Loading channel...",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = PureWhite,
+                                    color = onSurf,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -232,7 +256,7 @@ fun ConversationScreen(
                                                     ?: conv.externalTargetId.ifBlank { conv.channelType.displayName }
                                             },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = CoolGrey,
+                                            color = muted,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -260,6 +284,16 @@ fun ConversationScreen(
 
                             if (conv != null) {
                                 IconButton(
+                                    onClick = { showWallpaperDialog = true },
+                                    modifier = Modifier.testTag("chat_wallpaper_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Wallpaper,
+                                        contentDescription = "Channel wallpaper settings",
+                                        tint = accentSoft
+                                    )
+                                }
+                                IconButton(
                                     onClick = viewModel::syncActiveChannel,
                                     modifier = Modifier.testTag("sync_channel_button")
                                 ) {
@@ -276,7 +310,7 @@ fun ConversationScreen(
                                     Icon(
                                         Icons.Filled.Group,
                                         contentDescription = "Manage group recipients",
-                                        tint = TitaniumWhite
+                                        tint = onSurf
                                     )
                                 }
                             }
@@ -292,7 +326,7 @@ fun ConversationScreen(
                             ) {
                                 ChannelType.entries.forEach { channel ->
                                     val selected = conv.channelType == channel
-                                    val accent = channel.accentColor()
+                                    val accent = if (custom.colorTheme.isLight) accentPrimary else channel.accentColor()
                                     FilterChip(
                                         selected = selected,
                                         onClick = { viewModel.switchChannel(channel) },
@@ -310,15 +344,15 @@ fun ConversationScreen(
                                             )
                                         },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = GunmetalCard,
-                                            labelColor = CoolGrey,
+                                            containerColor = cardColor,
+                                            labelColor = muted,
                                             selectedContainerColor = accent.copy(alpha = 0.2f),
-                                            selectedLabelColor = PureWhite
+                                            selectedLabelColor = onSurf
                                         ),
                                         border = FilterChipDefaults.filterChipBorder(
                                             enabled = true,
                                             selected = selected,
-                                            borderColor = SteelHairline,
+                                            borderColor = outline,
                                             selectedBorderColor = accent
                                         )
                                     )
@@ -389,7 +423,7 @@ fun ConversationScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(ObsidianSurface.copy(alpha = 0.92f))
+                            .background(surf.copy(alpha = 0.92f))
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -412,15 +446,15 @@ fun ConversationScreen(
 
                 // Sharp Composer Dock
                 Surface(
-                    color = ObsidianSurface,
-                    border = BorderStroke(1.dp, SteelHairline)
+                    color = surf.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, outline)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box {
                             IconButton(
@@ -436,10 +470,10 @@ fun ConversationScreen(
                             DropdownMenu(
                                 expanded = showAttachMenu,
                                 onDismissRequest = { showAttachMenu = false },
-                                containerColor = GunmetalCard
+                                containerColor = cardColor
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Photo / Video (Photo Picker)", color = PureWhite) },
+                                    text = { Text("Photo / Video (Photo Picker)", color = onSurf) },
                                     leadingIcon = { Icon(Icons.Filled.Image, contentDescription = null, tint = accentPrimary) },
                                     onClick = {
                                         showAttachMenu = false
@@ -449,7 +483,7 @@ fun ConversationScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Document / File", color = PureWhite) },
+                                    text = { Text("Document / File", color = onSurf) },
                                     leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null, tint = TealSignal) },
                                     onClick = {
                                         showAttachMenu = false
@@ -476,6 +510,24 @@ fun ConversationScreen(
                             placeholder = {
                                 Text("Transmit via ${conv?.channelType?.protocolTag ?: "BEAM"}...")
                             },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        val next = !showEmojiTray
+                                        showEmojiTray = next
+                                        if (next) {
+                                            keyboardController?.hide()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("emoji_picker_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showEmojiTray) Icons.Filled.Keyboard else Icons.Filled.EmojiEmotions,
+                                        contentDescription = if (showEmojiTray) "Close emoji and emoticon picker" else "Insert emoji or emoticon",
+                                        tint = if (showEmojiTray) accentPrimary else accentSoft
+                                    )
+                                }
+                            },
                             maxLines = 4,
                             shape = custom.shapeStyle.cardShape(8.dp),
                             colors = beamFieldColors(),
@@ -485,7 +537,10 @@ fun ConversationScreen(
                         )
 
                         Button(
-                            onClick = viewModel::sendNow,
+                            onClick = {
+                                showEmojiTray = false
+                                viewModel.sendNow()
+                            },
                             enabled = !uiState.isBusy && (uiState.draftText.isNotBlank() || uiState.pendingAttachments.isNotEmpty()),
                             modifier = Modifier
                                 .height(52.dp)
@@ -493,14 +548,14 @@ fun ConversationScreen(
                             shape = custom.shapeStyle.cardShape(8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accentPrimary,
-                                contentColor = VoidBlack,
-                                disabledContainerColor = SlateSurface,
-                                disabledContentColor = CoolGrey
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledContainerColor = elevated,
+                                disabledContentColor = muted
                             )
                         ) {
                             if (uiState.isBusy) {
                                 CircularProgressIndicator(
-                                    color = VoidBlack,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -513,8 +568,33 @@ fun ConversationScreen(
                         }
                     }
                 }
+
+                // Inline Emoji & Emoticon Picker Tray
+                AnimatedVisibility(
+                    visible = showEmojiTray,
+                    enter = expandVertically(),
+                    exit = shrinkVertically()
+                ) {
+                    EmojiEmoticonTray(
+                        onInsert = viewModel::insertIntoDraft,
+                        onBackspace = viewModel::backspaceDraft,
+                        onClose = { showEmojiTray = false }
+                    )
+                }
             }
         }
+    }
+
+    if (showWallpaperDialog && conv != null) {
+        ChannelWallpaperPickerDialog(
+            channelType = conv.channelType,
+            currentConfig = custom.wallpaperFor(conv.channelType),
+            onSelectPreset = { preset -> viewModel.setChannelWallpaperPreset(conv.channelType, preset) },
+            onPickCustomPhoto = { uri -> viewModel.setChannelWallpaperFromUri(conv.channelType, uri) },
+            onDimChanged = { dim -> viewModel.setChannelWallpaperDim(conv.channelType, dim) },
+            onReset = { viewModel.resetChannelWallpaper(conv.channelType) },
+            onDismiss = { showWallpaperDialog = false }
+        )
     }
 
     if (showScheduleDialog) {
@@ -569,8 +649,12 @@ private fun MessageBubbleRow(
     val accentPrimary = MaterialTheme.colorScheme.primary
     val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
     val accentContainer = MaterialTheme.colorScheme.primaryContainer
+    val cardColor = MaterialTheme.colorScheme.surfaceVariant
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
     val isMe = message.isFromMe
-    val accent = message.channelType.accentColor()
+    val accent = if (custom.colorTheme.isLight) accentPrimary else message.channelType.accentColor()
     val shape = when (custom.shapeStyle) {
         BeamShapeStyle.SHARP_CUT -> if (isMe) {
             CutCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 2.dp, bottomEnd = 10.dp)
@@ -592,11 +676,11 @@ private fun MessageBubbleRow(
         BeamUiDensity.SPACIOUS -> 15.dp
     }
 
-    val containerColor = if (isMe) accentContainer else GunmetalCard
+    val containerColor = (if (isMe) accentContainer else cardColor).copy(alpha = 0.94f)
     val borderColor = when {
         message.status == MessageDeliveryStatus.FAILED -> ErrorCrimson.copy(alpha = 0.8f)
         isMe -> accentPrimary.copy(alpha = 0.65f)
-        else -> SteelHairline
+        else -> outline
     }
 
     Row(
@@ -633,7 +717,7 @@ private fun MessageBubbleRow(
                 Text(
                     text = message.body,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = PureWhite
+                    color = onSurf
                 )
             }
 
@@ -798,7 +882,7 @@ private fun MessageBubbleRow(
                 Text(
                     text = formatMessageTime(message.timestamp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = CoolGrey
+                    color = muted
                 )
                 if (isMe || message.status == MessageDeliveryStatus.FAILED || message.status == MessageDeliveryStatus.SENDING) {
                     val statusColor = when (message.status) {

@@ -24,13 +24,16 @@ import com.example.data.remote.EmailBridgeService
 import com.example.data.remote.MessengerBridgeService
 import com.example.model.AttachmentItem
 import com.example.model.BeamAccentPreset
+import com.example.model.BeamColorTheme
 import com.example.model.BeamCustomizationConfig
 import com.example.model.BeamNotificationStyle
 import com.example.model.BeamShapeStyle
 import com.example.model.BeamToneStyle
 import com.example.model.BeamUiDensity
+import com.example.model.BeamWallpaperPreset
 import com.example.model.CarrierRcsDiagnostics
 import com.example.model.ChannelType
+import com.example.model.ChannelWallpaperConfig
 import com.example.model.EmailBridgeConfig
 import com.example.model.MessageDeliveryStatus
 import com.example.model.RecipientInfo
@@ -82,6 +85,13 @@ class BeamRepository(
     suspend fun setRouteRcsViaGoogleMessages(enabled: Boolean) =
         preferences.setRouteRcsViaGoogleMessages(enabled)
 
+    suspend fun setColorTheme(theme: BeamColorTheme, syncRecommendedAccent: Boolean = true) {
+        if (syncRecommendedAccent) {
+            BeamNotificationHelper.accentArgb = theme.recommendedAccent.primaryHex.toInt()
+        }
+        preferences.setColorTheme(theme, syncRecommendedAccent)
+    }
+
     suspend fun setAccentPreset(preset: BeamAccentPreset) {
         BeamNotificationHelper.accentArgb = preset.primaryHex.toInt()
         preferences.setAccentPreset(preset)
@@ -92,6 +102,50 @@ class BeamRepository(
     suspend fun setUiDensity(density: BeamUiDensity) = preferences.setUiDensity(density)
 
     suspend fun setShowHudGrid(show: Boolean) = preferences.setShowHudGrid(show)
+
+    suspend fun setChannelWallpaperPreset(
+        channel: ChannelType,
+        preset: BeamWallpaperPreset,
+        dimAlpha: Float? = null
+    ) {
+        val existing = preferences.customizationConfig.first().wallpaperFor(channel)
+        val updated = ChannelWallpaperConfig(
+            preset = preset,
+            customImageUri = if (preset == BeamWallpaperPreset.CUSTOM_PHOTO) existing.customImageUri else null,
+            dimAlpha = (dimAlpha ?: existing.dimAlpha).coerceIn(0.10f, 0.85f)
+        )
+        preferences.setChannelWallpaper(channel, updated)
+    }
+
+    suspend fun setChannelWallpaperFromUri(
+        channel: ChannelType,
+        sourceUri: Uri,
+        dimAlpha: Float? = null
+    ): Result<ChannelWallpaperConfig> = runCatching {
+        val savedUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            SystemDispatchHelper.saveChannelWallpaperImage(appContext, channel, sourceUri)
+        } ?: throw IllegalStateException("Could not import wallpaper image.")
+        val existing = preferences.customizationConfig.first().wallpaperFor(channel)
+        val updated = ChannelWallpaperConfig(
+            preset = BeamWallpaperPreset.CUSTOM_PHOTO,
+            customImageUri = savedUri,
+            dimAlpha = (dimAlpha ?: existing.dimAlpha).coerceIn(0.10f, 0.85f)
+        )
+        preferences.setChannelWallpaper(channel, updated)
+        updated
+    }
+
+    suspend fun setChannelWallpaperDim(channel: ChannelType, dimAlpha: Float) {
+        val existing = preferences.customizationConfig.first().wallpaperFor(channel)
+        preferences.setChannelWallpaper(
+            channel,
+            existing.copy(dimAlpha = dimAlpha.coerceIn(0.10f, 0.85f))
+        )
+    }
+
+    suspend fun resetChannelWallpaper(channel: ChannelType) {
+        preferences.clearChannelWallpaper(channel)
+    }
 
     suspend fun setToneStyle(style: BeamToneStyle) {
         soundPlayer.toneStyle = style

@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,6 +37,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val customization by app.container.repository.customizationConfig
                 .collectAsStateWithLifecycle(initialValue = BeamCustomizationConfig())
+            LaunchedEffect(customization.colorTheme.isLight) {
+                val barStyle = if (customization.colorTheme.isLight) {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
             BeamTheme(customization = customization) {
                 BeamAppShell(
                     repository = app.container.repository,

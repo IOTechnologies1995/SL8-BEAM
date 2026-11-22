@@ -9,8 +9,10 @@ import com.example.data.local.IntegrationConfigEntity
 import com.example.data.local.MessageEntity
 import com.example.data.repository.BeamRepository
 import com.example.model.AttachmentItem
+import com.example.model.BeamWallpaperPreset
 import com.example.model.ChannelType
 import com.example.model.RecipientInfo
+import com.example.ui.components.EmojiEmoticonCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +96,53 @@ class ChatViewModel(
 
     fun onDraftChanged(text: String) {
         _draftText.value = text
+    }
+
+    fun insertIntoDraft(token: String) {
+        val current = _draftText.value
+        val needsLeadingSpace = token.length > 2 &&
+            token.all { it.code < 0x1F000 } &&
+            current.isNotEmpty() &&
+            !current.last().isWhitespace()
+        _draftText.value = if (needsLeadingSpace) "$current $token" else "$current$token"
+    }
+
+    fun backspaceDraft() {
+        _draftText.value = EmojiEmoticonCatalog.backspaceLastToken(_draftText.value)
+    }
+
+    fun setChannelWallpaperPreset(channel: ChannelType, preset: BeamWallpaperPreset) {
+        viewModelScope.launch {
+            repository.setChannelWallpaperPreset(channel, preset)
+            _statusBanner.value = "${channel.protocolTag} wallpaper: ${preset.label}"
+        }
+    }
+
+    fun setChannelWallpaperFromUri(channel: ChannelType, uri: Uri) {
+        viewModelScope.launch {
+            repository.setChannelWallpaperFromUri(channel, uri).fold(
+                onSuccess = {
+                    _statusBanner.value = "Custom photo wallpaper applied to ${channel.protocolTag}"
+                },
+                onFailure = { err ->
+                    repository.playErrorSound()
+                    _statusBanner.value = err.message ?: "Could not load wallpaper image"
+                }
+            )
+        }
+    }
+
+    fun setChannelWallpaperDim(channel: ChannelType, dimAlpha: Float) {
+        viewModelScope.launch {
+            repository.setChannelWallpaperDim(channel, dimAlpha)
+        }
+    }
+
+    fun resetChannelWallpaper(channel: ChannelType) {
+        viewModelScope.launch {
+            repository.resetChannelWallpaper(channel)
+            _statusBanner.value = "${channel.protocolTag} wallpaper reset to default"
+        }
     }
 
     fun onSubjectChanged(subject: String) {

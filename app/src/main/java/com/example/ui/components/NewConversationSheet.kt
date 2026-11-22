@@ -99,11 +99,21 @@ fun NewConversationSheet(
         }
     }
 
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val surf = MaterialTheme.colorScheme.surface
+    val cardSurf = MaterialTheme.colorScheme.surfaceVariant
+    val elevated = MaterialTheme.colorScheme.surfaceContainerHigh
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = GunmetalCard,
-        contentColor = PureWhite,
+        containerColor = cardSurf,
+        contentColor = onSurf,
         shape = CutCornerShape(topStart = 14.dp, topEnd = 14.dp)
     ) {
         Column(
@@ -118,18 +128,18 @@ fun NewConversationSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.GroupAdd, contentDescription = null, tint = CyanPulse)
+                Icon(Icons.Filled.GroupAdd, contentDescription = null, tint = primary)
                 Text(
                     text = "INITIALIZE NEW BEAM",
                     style = MaterialTheme.typography.titleLarge,
-                    color = PureWhite
+                    color = onSurf
                 )
             }
 
             Text(
                 text = "PROTOCOL",
                 style = MaterialTheme.typography.labelSmall,
-                color = CyanPulse
+                color = primary
             )
 
             Row(
@@ -160,15 +170,15 @@ fun NewConversationSheet(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = SlateSurface,
-                            labelColor = TitaniumWhite,
+                            containerColor = elevated,
+                            labelColor = onSurf,
                             selectedContainerColor = accent.copy(alpha = 0.2f),
-                            selectedLabelColor = PureWhite
+                            selectedLabelColor = onSurf
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selectedChannel == channel,
-                            borderColor = SteelHairline,
+                            borderColor = outline,
                             selectedBorderColor = accent
                         )
                     )
@@ -213,8 +223,8 @@ fun NewConversationSheet(
                 ChannelType.RCS -> {
                     CyberSurfaceCard(
                         modifier = Modifier.fillMaxWidth(),
-                        containerColor = ObsidianSurface,
-                        borderColor = CyanPulse.copy(alpha = 0.4f)
+                        containerColor = surf,
+                        borderColor = primary.copy(alpha = 0.4f)
                     ) {
                         Row(
                             modifier = Modifier
@@ -227,20 +237,20 @@ fun NewConversationSheet(
                                 Text(
                                     text = "RCS Rich Chat Capabilities",
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = PureWhite
+                                    color = onSurf
                                 )
                                 Text(
                                     text = "High-res attachments & direct carrier delivery inside BEAM",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = CoolGrey
+                                    color = muted
                                 )
                             }
                             Switch(
                                 checked = rcsRichMedia,
                                 onCheckedChange = { rcsRichMedia = it },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = VoidBlack,
-                                    checkedTrackColor = CyanPulse
+                                    checkedThumbColor = onPrimary,
+                                    checkedTrackColor = primary
                                 )
                             )
                         }
@@ -283,7 +293,7 @@ fun NewConversationSheet(
                         "RECIPIENTS (ADD MULTIPLE FOR GROUP)"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = CyanPulse
+                    color = primary
                 )
 
                 Row(
@@ -321,8 +331,8 @@ fun NewConversationSheet(
                         modifier = Modifier.testTag("add_recipient_button"),
                         shape = CutCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = CyanDeepContainer,
-                            contentColor = CyanPulse
+                            containerColor = primaryContainer,
+                            contentColor = primary
                         )
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "Add recipient")
@@ -352,16 +362,16 @@ fun NewConversationSheet(
                             },
                             modifier = Modifier.testTag("pick_contact_button"),
                             shape = CutCornerShape(6.dp),
-                            border = BorderStroke(1.dp, CyanPulse.copy(alpha = 0.6f))
+                            border = BorderStroke(1.dp, primary.copy(alpha = 0.6f))
                         ) {
                             Icon(
                                 Icons.Filled.Contacts,
                                 contentDescription = null,
-                                tint = CyanPulse,
+                                tint = primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.size(6.dp))
-                            Text("Contacts", color = PureWhite, style = MaterialTheme.typography.labelMedium)
+                            Text("Contacts", color = onSurf, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -385,8 +395,8 @@ fun NewConversationSheet(
                                 },
                                 shape = CutCornerShape(5.dp),
                                 colors = InputChipDefaults.inputChipColors(
-                                    selectedContainerColor = SlateSurface,
-                                    selectedLabelColor = PureWhite
+                                    selectedContainerColor = elevated,
+                                    selectedLabelColor = onSurf
                                 )
                             )
                         }
@@ -425,8 +435,8 @@ fun NewConversationSheet(
                     .testTag("create_beam_button"),
                 shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = CyanPulse,
-                    contentColor = VoidBlack
+                    containerColor = primary,
+                    contentColor = onPrimary
                 )
             ) {
                 Text("CREATE ${selectedChannel.protocolTag} CHANNEL")

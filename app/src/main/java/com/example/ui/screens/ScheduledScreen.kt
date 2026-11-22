@@ -81,6 +81,13 @@ fun ScheduledScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
+    val surf = MaterialTheme.colorScheme.surface
+    val card = MaterialTheme.colorScheme.surfaceVariant
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val outline = MaterialTheme.colorScheme.outline
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -109,8 +116,8 @@ fun ScheduledScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                    containerColor = ObsidianSurface,
-                    borderColor = CyanPulse.copy(alpha = 0.45f)
+                    containerColor = surf,
+                    borderColor = accentPrimary.copy(alpha = 0.45f)
                 ) {
                     Row(
                         modifier = Modifier
@@ -122,19 +129,19 @@ fun ScheduledScreen(
                         Icon(
                             Icons.Filled.Schedule,
                             contentDescription = null,
-                            tint = CyanPulse,
+                            tint = accentPrimary,
                             modifier = Modifier.size(26.dp)
                         )
                         Column {
                             Text(
                                 text = "SCHEDULED TELEMETRY",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = PureWhite
+                                color = onSurf
                             )
                             Text(
                                 text = "${uiState.scheduledBeams.count { it.status == ScheduledBeamStatus.PENDING }} ARMED TRANSFERS IN QUEUE",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CyanLaser
+                                color = accentSoft
                             )
                         }
                     }
@@ -149,8 +156,8 @@ fun ScheduledScreen(
                     ) {
                         CyberSurfaceCard(
                             modifier = Modifier.fillMaxWidth(),
-                            containerColor = GunmetalCard,
-                            borderColor = SteelHairline
+                            containerColor = card,
+                            borderColor = outline
                         ) {
                             Column(
                                 modifier = Modifier.padding(24.dp),
@@ -160,18 +167,18 @@ fun ScheduledScreen(
                                 Icon(
                                     Icons.Filled.Schedule,
                                     contentDescription = null,
-                                    tint = CyanPulse,
+                                    tint = accentPrimary,
                                     modifier = Modifier.size(34.dp)
                                 )
                                 Text(
                                     text = stringResource(R.string.empty_scheduled_title),
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = PureWhite
+                                    color = onSurf
                                 )
                                 Text(
                                     text = stringResource(R.string.empty_scheduled_body),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = CoolGrey
+                                    color = muted
                                 )
                             }
                         }
@@ -208,13 +215,18 @@ private fun ScheduledBeamCard(
     onAbort: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val accentPrimary = MaterialTheme.colorScheme.primary
+    val accentSoft = MaterialTheme.colorScheme.onPrimaryContainer
+    val card = MaterialTheme.colorScheme.surfaceVariant
+    val onSurf = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val isPending = item.status == ScheduledBeamStatus.PENDING ||
         item.status == ScheduledBeamStatus.AWAITING_HANDOFF
     val statusColor = when (item.status) {
-        ScheduledBeamStatus.PENDING -> CyanPulse
+        ScheduledBeamStatus.PENDING -> accentPrimary
         ScheduledBeamStatus.AWAITING_HANDOFF -> WarningAmber
         ScheduledBeamStatus.SENT -> TealSignal
-        ScheduledBeamStatus.CANCELLED -> CoolGrey
+        ScheduledBeamStatus.CANCELLED -> muted
         ScheduledBeamStatus.FAILED -> ErrorCrimson
     }
     val dateText = remember(item.scheduledAtMillis) {
@@ -225,7 +237,7 @@ private fun ScheduledBeamCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("scheduled_card_${item.id}"),
-        containerColor = GunmetalCard,
+        containerColor = card,
         borderColor = statusColor.copy(alpha = 0.6f),
         bracketColor = statusColor
     ) {
@@ -247,7 +259,7 @@ private fun ScheduledBeamCard(
                     Text(
                         text = item.conversationTitle,
                         style = MaterialTheme.typography.titleMedium,
-                        color = PureWhite,
+                        color = onSurf,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -271,14 +283,14 @@ private fun ScheduledBeamCard(
                 Text(
                     text = "SUBJ: ${item.subject}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CyanLaser
+                    color = accentSoft
                 )
             }
 
             Text(
                 text = item.body.ifBlank { "${item.attachments.size} attachment(s)" },
                 style = MaterialTheme.typography.bodyMedium,
-                color = TitaniumWhite,
+                color = onSurf,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
@@ -291,13 +303,13 @@ private fun ScheduledBeamCard(
                 Text(
                     text = dateText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = CoolGrey
+                    color = muted
                 )
                 if (isPending) {
                     Text(
                         text = formatCountdown(item.scheduledAtMillis, nowMillis),
                         style = MaterialTheme.typography.labelMedium,
-                        color = CyanPulse,
+                        color = accentPrimary,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -322,8 +334,8 @@ private fun ScheduledBeamCard(
                         modifier = Modifier.weight(1f),
                         shape = CutCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = CyanPulse,
-                            contentColor = VoidBlack
+                            containerColor = accentPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -347,7 +359,7 @@ private fun ScheduledBeamCard(
                     Icon(
                         Icons.Filled.DeleteOutline,
                         contentDescription = "Delete scheduled beam",
-                        tint = CoolGrey
+                        tint = muted
                     )
                 }
             }

@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -8,11 +9,13 @@ import com.example.data.dispatch.BeamPermissionStatus
 import com.example.data.local.IntegrationConfigEntity
 import com.example.data.repository.BeamRepository
 import com.example.model.BeamAccentPreset
+import com.example.model.BeamColorTheme
 import com.example.model.BeamCustomizationConfig
 import com.example.model.BeamNotificationStyle
 import com.example.model.BeamShapeStyle
 import com.example.model.BeamToneStyle
 import com.example.model.BeamUiDensity
+import com.example.model.BeamWallpaperPreset
 import com.example.model.CarrierRcsDiagnostics
 import com.example.model.ChannelType
 import com.example.model.EmailBridgeConfig
@@ -145,6 +148,13 @@ class NexusViewModel(
         }
     }
 
+    fun setColorTheme(theme: BeamColorTheme) {
+        viewModelScope.launch {
+            repository.setColorTheme(theme, syncRecommendedAccent = true)
+            _statusBanner.value = "Color theme applied: ${theme.label}"
+        }
+    }
+
     fun setAccentPreset(preset: BeamAccentPreset) {
         viewModelScope.launch { repository.setAccentPreset(preset) }
     }
@@ -159,6 +169,40 @@ class NexusViewModel(
 
     fun setShowHudGrid(show: Boolean) {
         viewModelScope.launch { repository.setShowHudGrid(show) }
+    }
+
+    fun setChannelWallpaperPreset(channel: ChannelType, preset: BeamWallpaperPreset) {
+        viewModelScope.launch {
+            repository.setChannelWallpaperPreset(channel, preset)
+            _statusBanner.value = "${channel.protocolTag} wallpaper set to ${preset.label}"
+        }
+    }
+
+    fun setChannelWallpaperFromUri(channel: ChannelType, uri: Uri) {
+        viewModelScope.launch {
+            repository.setChannelWallpaperFromUri(channel, uri).fold(
+                onSuccess = {
+                    _statusBanner.value = "Custom photo wallpaper saved for ${channel.protocolTag}"
+                },
+                onFailure = { err ->
+                    repository.playErrorSound()
+                    _statusBanner.value = err.message ?: "Could not load wallpaper image"
+                }
+            )
+        }
+    }
+
+    fun setChannelWallpaperDim(channel: ChannelType, dimAlpha: Float) {
+        viewModelScope.launch {
+            repository.setChannelWallpaperDim(channel, dimAlpha)
+        }
+    }
+
+    fun resetChannelWallpaper(channel: ChannelType) {
+        viewModelScope.launch {
+            repository.resetChannelWallpaper(channel)
+            _statusBanner.value = "${channel.protocolTag} wallpaper reset to Theme HUD"
+        }
     }
 
     fun setToneStyle(style: BeamToneStyle) {
