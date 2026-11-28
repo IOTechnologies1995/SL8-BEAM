@@ -38,6 +38,7 @@ data class DeviceMmsRecord(
     val systemId: String,
     val threadId: Long,
     val address: String,
+    val participantAddresses: List<String> = listOf(address),
     val body: String,
     val attachments: List<AttachmentItem>,
     val timestamp: Long,
@@ -140,7 +141,8 @@ object DirectSmsDispatcher {
         messageId: String,
         recipients: List<RecipientInfo>,
         body: String,
-        attachments: List<AttachmentItem>
+        attachments: List<AttachmentItem>,
+        retryCount: Int = 0
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(
@@ -160,34 +162,76 @@ object DirectSmsDispatcher {
                 "Message text or media attachment is required."
             }
 
+            val smsManager = getSmsManager(context)
+            val carrierMaxBytes = resolveCarrierMaxMmsBytes(smsManager)
+
             val pduUri = MmsPduBuilder.writeSendReqPduToFile(
                 context = context,
                 messageId = messageId,
                 recipients = recipients,
                 body = body,
-                attachments = attachments
+                attachments = attachments,
+                maxMmsBytes = carrierMaxBytes
             ).getOrThrow()
+
+            grantMmsServiceReadPermission(context, pduUri)
 
             val sentIntent = buildStatusPendingIntent(
                 context = context,
                 action = SmsStatusReceiver.ACTION_MMS_SENT,
                 messageId = messageId,
-                address = cleanNumbers.first(),
+                address = cleanNumbers.joinToString(","),
                 body = body,
-                retryCount = 0
+                retryCount = retryCount
             )
-            getSmsManager(context).sendMultimediaMessage(
+            smsManager.sendMultimediaMessage(
                 context,
                 pduUri,
                 null,
                 null,
                 sentIntent
             )
-            if (cleanNumbers.size > 1) {
-                "Transmitted MMS to ${cleanNumbers.size} recipients inside BEAM"
-            } else {
-                "Transmitted MMS directly via carrier radio"
+            when {
+                cleanNumbers.size > 1 && attachments.isNotEmpty() ->
+                    "Transmitted Group MMS (${attachments.size} media) to ${cleanNumbers.size} recipients"
+                cleanNumbers.size > 1 ->
+                    "Transmitted Group MMS to ${cleanNumbers.size} recipients"
+                attachments.any { it.isVideo } ->
+                    "Transmitted video MMS directly via carrier"
+                attachments.any { it.isImage } ->
+                    "Transmitted photo MMS directly via carrier"
+                else ->
+                    "Transmitted MMS directly via carrier radio"
             }
+        }
+    }
+
+    /**
+     * Re-submits an already generated MMS PDU file on transient MMS_ERROR_RETRY without re-encoding.
+     */
+    suspend fun retrySendMmsPduFile(
+        context: Context,
+        messageId: String,
+        address: String,
+        body: String,
+        retryCount: Int
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pduFile = File(File(context.filesDir, "mms_out"), "send_$messageId.pdu")
+            require(pduFile.exists() && pduFile.length() > 0L) {
+                "Saved MMS PDU is no longer available for retry."
+            }
+            val pduUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pduFile)
+            grantMmsServiceReadPermission(context, pduUri)
+            val sentIntent = buildStatusPendingIntent(
+                context = context,
+                action = SmsStatusReceiver.ACTION_MMS_SENT,
+                messageId = messageId,
+                address = address,
+                body = body,
+                retryCount = retryCount
+            )
+            getSmsManager(context).sendMultimediaMessage(context, pduUri, null, null, sentIntent)
         }
     }
 
@@ -199,11 +243,67 @@ object DirectSmsDispatcher {
         body: String,
         attachments: List<AttachmentItem>
     ): Result<String> = withContext(Dispatchers.IO) {
-        if (attachments.isEmpty()) {
+        val cleanCount = recipients.mapNotNull { normalizeDestinationAddress(it.address).takeIf { n -> n.isNotBlank() } }
+            .distinct().size
+        // True Group Messaging on SMS/MMS/RCS requires Group MMS (single PDU with multiple To headers)
+        if (attachments.isEmpty() && cleanCount <= 1) {
             sendDirectSms(context, messageId, recipients, body)
         } else {
             sendDirectMms(context, messageId, recipients, body, attachments)
         }
+    }
+
+    private fun grantMmsServiceReadPermission(context: Context, pduUri: Uri) {
+        val mmsPackages = listOf(
+            "com.android.mms.service",
+            "com.android.phone",
+            "com.sec.mms",
+            "com.samsung.android.messaging"
+        )
+        mmsPackages.forEach { pkg ->
+            runCatching {
+                context.grantUriPermission(
+                    pkg,
+                    pduUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+    }
+
+    private fun resolveCarrierMaxMmsBytes(smsManager: SmsManager): Int {
+        val reported = runCatching {
+            smsManager.carrierConfigValues?.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 0) ?: 0
+        }.getOrDefault(0)
+        return if (reported in 100_000..2_000_000) {
+            reported
+        } else {
+            MmsPduBuilder.DEFAULT_CARRIER_MAX_MMS_BYTES
+        }
+    }
+
+    @SuppressLint("MissingPermission", "HardwareIds")
+    fun getOwnPhoneNumberKey(context: Context): String? {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
+        return runCatching {
+            val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+            val subId = resolveActiveSmsSubscriptionId(context)
+            val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            ) {
+                subMgr?.getPhoneNumber(subId)
+            } else {
+                @Suppress("DEPRECATION")
+                subMgr?.activeSubscriptionInfoList?.firstOrNull()?.number
+            }
+            raw?.takeIf { it.isNotBlank() }?.let {
+                com.example.data.local.ContactDirectoryHelper.normalizePhoneKey(it)
+            }?.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     suspend fun downloadIncomingMms(
@@ -412,8 +512,9 @@ object DirectSmsDispatcher {
                     val isFromMe = msgBox == Telephony.Mms.MESSAGE_BOX_SENT ||
                         msgBox == Telephony.Mms.MESSAGE_BOX_OUTBOX
 
-                    val address = readMmsPeerAddress(context, mmsId, isFromMe).orEmpty()
-                    if (address.isBlank()) continue
+                    val (senderAddr, allPeers) = readMmsParticipants(context, mmsId, isFromMe)
+                    val primaryAddr = senderAddr ?: allPeers.firstOrNull().orEmpty()
+                    if (primaryAddr.isBlank()) continue
 
                     val (textBody, attachments) = readMmsParts(context, mmsId)
                     if (textBody.isBlank() && attachments.isEmpty()) continue
@@ -422,7 +523,8 @@ object DirectSmsDispatcher {
                         DeviceMmsRecord(
                             systemId = systemId,
                             threadId = threadId,
-                            address = address,
+                            address = primaryAddr,
+                            participantAddresses = allPeers.ifEmpty { listOf(primaryAddr) },
                             body = textBody,
                             attachments = attachments,
                             timestamp = if (timestamp > 0L) timestamp else System.currentTimeMillis(),
@@ -435,30 +537,47 @@ object DirectSmsDispatcher {
         }
     }
 
-    private fun readMmsPeerAddress(context: Context, mmsId: String, isFromMe: Boolean): String? = runCatching {
-        // PduHeaders.FROM = 0x89 (137), PduHeaders.TO = 0x97 (151)
-        val targetType = if (isFromMe) 151 else 137
-        val uri = Uri.parse("content://mms/$mmsId/addr")
-        var fallbackAddr: String? = null
-        context.contentResolver.query(
-            uri,
-            arrayOf("address", "type"),
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            val addrIdx = cursor.getColumnIndex("address")
-            val typeIdx = cursor.getColumnIndex("type")
-            while (cursor.moveToNext()) {
-                val addr = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty().trim() else ""
-                val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else 0
-                if (addr.isBlank() || addr.equals("insert-address-token", ignoreCase = true)) continue
-                if (type == targetType) return@runCatching addr
-                if (fallbackAddr == null) fallbackAddr = addr
+    private fun readMmsParticipants(
+        context: Context,
+        mmsId: String,
+        isFromMe: Boolean
+    ): Pair<String?, List<String>> {
+        val ownKey = getOwnPhoneNumberKey(context)
+        var fromAddr: String? = null
+        val allPeers = mutableListOf<String>()
+        val seenKeys = mutableSetOf<String>()
+        runCatching {
+            // PduHeaders.FROM = 0x89 (137), TO = 0x97 (151), CC = 0x82 (130)
+            val uri = Uri.parse("content://mms/$mmsId/addr")
+            context.contentResolver.query(
+                uri,
+                arrayOf("address", "type"),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val addrIdx = cursor.getColumnIndex("address")
+                val typeIdx = cursor.getColumnIndex("type")
+                while (cursor.moveToNext()) {
+                    val addr = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty().trim() else ""
+                    val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else 0
+                    if (addr.isBlank() || addr.equals("insert-address-token", ignoreCase = true)) continue
+                    val key = com.example.data.local.ContactDirectoryHelper.normalizePhoneKey(addr)
+                    if (type == 137 && fromAddr == null) {
+                        fromAddr = addr
+                    }
+                    if (!ownKey.isNullOrBlank() && key == ownKey) continue
+                    if (type == 137 || type == 151 || type == 130) {
+                        if (key.isNotBlank() && seenKeys.add(key)) {
+                            allPeers.add(addr)
+                        }
+                    }
+                }
             }
         }
-        fallbackAddr
-    }.getOrNull()
+        val primary = if (isFromMe) allPeers.firstOrNull() ?: fromAddr else fromAddr ?: allPeers.firstOrNull()
+        return primary to allPeers
+    }
 
     private fun readMmsParts(context: Context, mmsId: String): Pair<String, List<AttachmentItem>> {
         val textParts = mutableListOf<String>()

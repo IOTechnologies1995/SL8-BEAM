@@ -113,16 +113,16 @@ class InboxViewModel(
         }
 
         val emailOn = configs.any { it.channelKey == ChannelType.EMAIL.name && it.isEnabled }
-        val discordOn = configs.any { it.channelKey == ChannelType.DISCORD.name && it.isEnabled }
-        val messengerOn = configs.any { it.channelKey == ChannelType.MESSENGER.name && it.isEnabled }
-        val anyLinked = meta.perm.isDefaultSmsApp || emailOn || discordOn || messengerOn
+        val discordOn = false
+        val messengerOn = false
+        val anyLinked = meta.perm.isDefaultSmsApp || emailOn
 
         InboxUiState(
             conversations = finalFiltered,
             allCount = conversations.size,
             selectedFilter = meta.filter,
             searchQuery = meta.query,
-            activeBridgesCount = configs.count { it.isEnabled } + if (meta.perm.isDefaultSmsApp) 1 else 0,
+            activeBridgesCount = (if (emailOn) 1 else 0) + if (meta.perm.isDefaultSmsApp) 1 else 0,
             emailLinked = emailOn,
             discordLinked = discordOn,
             messengerLinked = messengerOn,
@@ -184,12 +184,6 @@ class InboxViewModel(
                 repository.syncEmailInbox().onSuccess { count ->
                     totalImported += count
                     if (count > 0) notes.add("$count Email")
-                }
-            }
-            if (uiState.value.messengerLinked) {
-                repository.syncMessengerInbox().onSuccess { count ->
-                    totalImported += count
-                    if (count > 0) notes.add("$count Messenger")
                 }
             }
 

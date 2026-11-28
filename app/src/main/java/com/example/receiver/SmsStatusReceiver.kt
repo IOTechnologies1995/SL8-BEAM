@@ -78,12 +78,27 @@ class SmsStatusReceiver : BroadcastReceiver() {
                     }
 
                     ACTION_MMS_SENT -> {
-                        runCatching {
-                            File(context.filesDir, "mms_out/send_$messageId.pdu").delete()
-                        }
                         if (isSentSuccess(effectiveResultCode, radioErrorCode)) {
+                            runCatching { File(context.filesDir, "mms_out/send_$messageId.pdu").delete() }
                             msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.SENT, "")
+                        } else if (effectiveResultCode == SmsManager.MMS_ERROR_RETRY && retryCount < 1) {
+                            delay(1_200L)
+                            val retryRes = DirectSmsDispatcher.retrySendMmsPduFile(
+                                context = context.applicationContext,
+                                messageId = messageId,
+                                address = address,
+                                body = body,
+                                retryCount = retryCount + 1
+                            )
+                            if (retryRes.isFailure) {
+                                runCatching { File(context.filesDir, "mms_out/send_$messageId.pdu").delete() }
+                                val detail = retryRes.exceptionOrNull()?.message
+                                    ?: describeMmsFault(effectiveResultCode, radioErrorCode)
+                                msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, detail)
+                                app.container.soundPlayer.playErrorSound()
+                            }
                         } else {
+                            runCatching { File(context.filesDir, "mms_out/send_$messageId.pdu").delete() }
                             val detail = describeMmsFault(effectiveResultCode, radioErrorCode)
                             msgDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, detail)
                             app.container.soundPlayer.playErrorSound()
@@ -128,7 +143,16 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                 )
 
                                 var effectiveDisplayName = senderName.ifBlank { address.ifBlank { "MMS" } }
-                                val targetConvId = conversationId.ifBlank {
+                                val discoveredAddr = parsed.fromAddress?.takeIf { it.isNotBlank() }
+                                if (discoveredAddr != null) {
+                                    effectiveDisplayName = ContactDirectoryHelper.resolveAndCacheContactName(
+                                        context = context.applicationContext,
+                                        contactLinkDao = contactDao,
+                                        address = discoveredAddr
+                                    )
+                                }
+
+                                var targetConvId = conversationId.ifBlank {
                                     msgDao.getMessageById(messageId)?.conversationId.orEmpty()
                                 }
                                 val now = System.currentTimeMillis()
@@ -137,15 +161,99 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                     parsed.attachments
                                 )
 
-                                if (targetConvId.isNotBlank()) {
-                                    // Upgrade sender/thread title if M-Retrieve.conf revealed the real phone number
-                                    val discoveredAddr = parsed.fromAddress?.takeIf { it.isNotBlank() }
-                                    if (discoveredAddr != null) {
-                                        val resolved = ContactDirectoryHelper.resolveAndCacheContactName(
+                                // Check if M-Retrieve.conf revealed a multi-participant Group MMS
+                                val ownKey = DirectSmsDispatcher.getOwnPhoneNumberKey(context.applicationContext)
+                                val peerAddresses = parsed.distinctPeerAddresses(
+                                    ownPhoneKey = ownKey,
+                                    normalizeKey = ContactDirectoryHelper::normalizePhoneKey
+                                )
+                                val isGroupMms = peerAddresses.size > 1
+                                var notificationTitle = effectiveDisplayName
+                                var notificationBody = previewText
+
+                                if (targetConvId.isNotBlank() && isGroupMms) {
+                                    val resolvedPeers = peerAddresses.map { addr ->
+                                        val name = ContactDirectoryHelper.resolveAndCacheContactName(
                                             context = context.applicationContext,
                                             contactLinkDao = contactDao,
-                                            address = discoveredAddr
+                                            address = addr
                                         )
+                                        RecipientInfo(name, addr)
+                                    }
+                                    val peerKeySet = peerAddresses
+                                        .map { ContactDirectoryHelper.normalizePhoneKey(it) }
+                                        .toSet()
+                                    val matchingGroup = convDao.getAllConversationsOnce().firstOrNull { c ->
+                                        c.isGroup &&
+                                            (c.channelType == com.example.model.ChannelType.MMS ||
+                                                c.channelType == com.example.model.ChannelType.SMS ||
+                                                c.channelType == com.example.model.ChannelType.RCS) &&
+                                            c.recipients.map { ContactDirectoryHelper.normalizePhoneKey(it.address) }.toSet() == peerKeySet
+                                    }
+                                    val groupPreview = "$effectiveDisplayName: $previewText"
+                                    val oldConvId = targetConvId
+                                    val msgCountInOld = msgDao.countMessagesInConversation(oldConvId)
+
+                                    if (matchingGroup != null && matchingGroup.id != oldConvId) {
+                                        // Move message into the existing Group conversation
+                                        msgDao.moveMessageToConversation(messageId, matchingGroup.id)
+                                        msgDao.insertMessage(
+                                            msgDao.getMessageById(messageId)?.copy(senderName = effectiveDisplayName)
+                                                ?: return@launch
+                                        )
+                                        convDao.updateIncomingLastMessage(matchingGroup.id, groupPreview, now)
+                                        if (msgCountInOld <= 1) {
+                                            convDao.deleteConversation(oldConvId)
+                                        }
+                                        targetConvId = matchingGroup.id
+                                        notificationTitle = matchingGroup.title
+                                    } else if (matchingGroup != null) {
+                                        msgDao.getMessageById(messageId)?.let { m ->
+                                            msgDao.insertMessage(m.copy(senderName = effectiveDisplayName))
+                                        }
+                                        convDao.updateLastMessage(matchingGroup.id, groupPreview, now)
+                                        notificationTitle = matchingGroup.title
+                                    } else if (msgCountInOld <= 1) {
+                                        // Upgrade the single-message placeholder conversation in-place to a Group chat
+                                        val groupTitle = resolvedPeers.joinToString(", ") { it.name }
+                                        convDao.updateTitleAndRecipients(
+                                            conversationId = oldConvId,
+                                            title = groupTitle,
+                                            recipientsJson = BeamJson.encodeRecipients(resolvedPeers),
+                                            isGroup = true
+                                        )
+                                        msgDao.getMessageById(messageId)?.let { m ->
+                                            msgDao.insertMessage(m.copy(senderName = effectiveDisplayName))
+                                        }
+                                        convDao.updateLastMessage(oldConvId, groupPreview, now)
+                                        notificationTitle = groupTitle
+                                    } else {
+                                        // Old thread already has 1-on-1 history: create a dedicated Group thread
+                                        val newGroupId = java.util.UUID.randomUUID().toString()
+                                        val groupTitle = resolvedPeers.joinToString(", ") { it.name }
+                                        convDao.upsertConversation(
+                                            com.example.data.local.ConversationEntity(
+                                                id = newGroupId,
+                                                title = groupTitle,
+                                                isGroup = true,
+                                                channelType = com.example.model.ChannelType.MMS,
+                                                recipientsJson = BeamJson.encodeRecipients(resolvedPeers),
+                                                lastMessagePreview = groupPreview,
+                                                lastMessageTimestamp = now,
+                                                unreadCount = 1
+                                            )
+                                        )
+                                        msgDao.moveMessageToConversation(messageId, newGroupId)
+                                        msgDao.getMessageById(messageId)?.let { m ->
+                                            msgDao.insertMessage(m.copy(senderName = effectiveDisplayName))
+                                        }
+                                        targetConvId = newGroupId
+                                        notificationTitle = groupTitle
+                                    }
+                                    notificationBody = groupPreview
+                                } else if (targetConvId.isNotBlank()) {
+                                    // 1-on-1 MMS: upgrade sender/thread title if M-Retrieve.conf revealed real number
+                                    if (discoveredAddr != null) {
                                         val existingConv = convDao.getConversationById(targetConvId)
                                         if (existingConv != null && !existingConv.isGroup &&
                                             (existingConv.title == "MMS Carrier" ||
@@ -153,15 +261,14 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                         ) {
                                             convDao.updateTitleAndRecipients(
                                                 conversationId = targetConvId,
-                                                title = resolved,
+                                                title = effectiveDisplayName,
                                                 recipientsJson = BeamJson.encodeRecipients(
-                                                    listOf(RecipientInfo(resolved, discoveredAddr))
+                                                    listOf(RecipientInfo(effectiveDisplayName, discoveredAddr))
                                                 ),
                                                 isGroup = false
                                             )
-                                            msgDao.updateIncomingSenderName(targetConvId, resolved)
+                                            msgDao.updateIncomingSenderName(targetConvId, effectiveDisplayName)
                                         }
-                                        effectiveDisplayName = resolved
                                     }
                                     convDao.updateLastMessage(targetConvId, previewText, now)
                                 }
@@ -174,8 +281,8 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                         BeamNotificationHelper.showIncomingMessageNotification(
                                             context = context.applicationContext,
                                             notificationId = targetConvId.hashCode(),
-                                            title = effectiveDisplayName,
-                                            body = previewText,
+                                            title = notificationTitle,
+                                            body = notificationBody,
                                             conversationId = targetConvId
                                         )
                                     }

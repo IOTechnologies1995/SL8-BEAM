@@ -375,6 +375,7 @@ fun InboxScreen(
 
                 if (uiState.conversations.isEmpty()) {
                     EmptySignalGridCard(
+                        selectedFilter = uiState.selectedFilter,
                         onNewBeam = { showNewSheet = true },
                         onOpenNexus = onOpenNexus
                     )
@@ -647,6 +648,7 @@ private fun ConversationRowCard(
 
 @Composable
 private fun EmptySignalGridCard(
+    selectedFilter: InboxFilter,
     onNewBeam: () -> Unit,
     onOpenNexus: () -> Unit
 ) {
@@ -657,6 +659,7 @@ private fun EmptySignalGridCard(
     val onSurf = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val chipShape = custom.shapeStyle.chipShape(6.dp)
+    val isUnimplemented = selectedFilter == InboxFilter.DISCORD || selectedFilter == InboxFilter.MESSENGER
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -675,36 +678,46 @@ private fun EmptySignalGridCard(
             ) {
                 BeamSignalOrb(size = 20.dp, color = accentPrimary)
                 Text(
-                    text = stringResource(R.string.empty_inbox_title),
+                    text = if (isUnimplemented) {
+                        "Feature not implemented yet"
+                    } else {
+                        stringResource(R.string.empty_inbox_title)
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     color = onSurf
                 )
                 Text(
-                    text = stringResource(R.string.empty_inbox_body),
+                    text = if (isUnimplemented) {
+                        "${selectedFilter.label} integration is currently unavailable in BEAM."
+                    } else {
+                        stringResource(R.string.empty_inbox_body)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = muted
                 )
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onNewBeam,
-                        shape = chipShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentPrimary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Text("START BEAM")
-                    }
-                    Button(
-                        onClick = onOpenNexus,
-                        shape = chipShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = elevated,
-                            contentColor = onSurf
-                        )
-                    ) {
-                        Text("LINK NEXUS")
+                if (!isUnimplemented) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = onNewBeam,
+                            shape = chipShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentPrimary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Text("START BEAM")
+                        }
+                        Button(
+                            onClick = onOpenNexus,
+                            shape = chipShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = elevated,
+                                contentColor = onSurf
+                            )
+                        ) {
+                            Text("LINK NEXUS")
+                        }
                     }
                 }
             }

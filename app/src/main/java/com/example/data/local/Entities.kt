@@ -8,6 +8,7 @@ import com.example.model.AttachmentItem
 import com.example.model.ChannelType
 import com.example.model.EmailBridgeConfig
 import com.example.model.MessageDeliveryStatus
+import com.example.model.MessageReaction
 import com.example.model.RecipientInfo
 import com.example.model.ScheduledBeamStatus
 import kotlinx.serialization.encodeToString
@@ -27,6 +28,11 @@ object BeamJson {
     fun encodeAttachments(list: List<AttachmentItem>): String = codec.encodeToString(list)
     fun decodeAttachments(raw: String): List<AttachmentItem> = runCatching {
         codec.decodeFromString<List<AttachmentItem>>(raw)
+    }.getOrDefault(emptyList())
+
+    fun encodeReactions(list: List<MessageReaction>): String = codec.encodeToString(list)
+    fun decodeReactions(raw: String): List<MessageReaction> = runCatching {
+        if (raw.isBlank()) emptyList() else codec.decodeFromString<List<MessageReaction>>(raw)
     }.getOrDefault(emptyList())
 
     fun encodeEmailConfig(cfg: EmailBridgeConfig): String = codec.encodeToString(cfg)
@@ -78,10 +84,14 @@ data class MessageEntity(
     val timestamp: Long = System.currentTimeMillis(),
     val status: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
     val statusDetail: String = "",
-    val externalMessageId: String? = null
+    val externalMessageId: String? = null,
+    val reactionsJson: String = "[]"
 ) {
     val attachments: List<AttachmentItem>
         get() = BeamJson.decodeAttachments(attachmentsJson)
+
+    val reactions: List<MessageReaction>
+        get() = BeamJson.decodeReactions(reactionsJson)
 }
 
 @Entity(

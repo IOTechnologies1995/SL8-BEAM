@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -185,26 +186,29 @@ fun NewConversationSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = titleInput,
-                onValueChange = { titleInput = it },
-                label = { Text("Channel / Group Name (Optional)") },
-                placeholder = {
-                    Text(
-                        when (selectedChannel) {
-                            ChannelType.EMAIL -> "e.g., Design Ops Briefing"
-                            ChannelType.DISCORD -> "e.g., #ops-command"
-                            ChannelType.MESSENGER -> "e.g., Alex Mercer"
-                            else -> "e.g., Core Squad"
-                        }
-                    )
-                },
-                singleLine = true,
-                colors = beamFieldColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("new_thread_title_input")
-            )
+            val isUnimplementedChannel = selectedChannel == ChannelType.DISCORD ||
+                selectedChannel == ChannelType.MESSENGER
+
+            if (!isUnimplementedChannel) {
+                OutlinedTextField(
+                    value = titleInput,
+                    onValueChange = { titleInput = it },
+                    label = { Text("Channel / Group Name (Optional)") },
+                    placeholder = {
+                        Text(
+                            when (selectedChannel) {
+                                ChannelType.EMAIL -> "e.g., Design Ops Briefing"
+                                else -> "e.g., Core Squad"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    colors = beamFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("new_thread_title_input")
+                )
+            }
 
             when (selectedChannel) {
                 ChannelType.EMAIL -> {
@@ -240,7 +244,7 @@ fun NewConversationSheet(
                                     color = onSurf
                                 )
                                 Text(
-                                    text = "High-res attachments & direct carrier delivery inside BEAM",
+                                    text = "High-res attachments, group MMS & direct carrier delivery inside BEAM",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = muted
                                 )
@@ -256,27 +260,40 @@ fun NewConversationSheet(
                         }
                     }
                 }
-                ChannelType.DISCORD -> {
-                    OutlinedTextField(
-                        value = externalTargetInput,
-                        onValueChange = { externalTargetInput = it },
-                        label = { Text("Discord Channel ID (optional for Bot sync)") },
-                        placeholder = { Text("e.g., 123456789012345678") },
-                        singleLine = true,
-                        colors = beamFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                ChannelType.MESSENGER -> {
-                    OutlinedTextField(
-                        value = externalTargetInput,
-                        onValueChange = { externalTargetInput = it },
-                        label = { Text("Messenger m.me username or Meta PSID") },
-                        placeholder = { Text("e.g., alex.mercer or 246810...") },
-                        singleLine = true,
-                        colors = beamFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                ChannelType.DISCORD, ChannelType.MESSENGER -> {
+                    CyberSurfaceCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("feature_not_implemented_banner"),
+                        containerColor = surf,
+                        borderColor = selectedChannel.accentColor().copy(alpha = 0.6f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = null,
+                                tint = selectedChannel.accentColor()
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Feature not implemented yet",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = onSurf
+                                )
+                                Text(
+                                    text = "${selectedChannel.displayName} integration is currently unavailable in BEAM.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = muted
+                                )
+                            }
+                        }
+                    }
                 }
                 ChannelType.SMS, ChannelType.MMS -> Unit
             }
@@ -429,6 +446,7 @@ fun NewConversationSheet(
                         rcsRichMedia && selectedChannel == ChannelType.RCS
                     )
                 },
+                enabled = !isUnimplementedChannel,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -436,10 +454,18 @@ fun NewConversationSheet(
                 shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = primary,
-                    contentColor = onPrimary
+                    contentColor = onPrimary,
+                    disabledContainerColor = elevated,
+                    disabledContentColor = muted
                 )
             ) {
-                Text("CREATE ${selectedChannel.protocolTag} CHANNEL")
+                Text(
+                    if (isUnimplementedChannel) {
+                        "FEATURE NOT IMPLEMENTED YET"
+                    } else {
+                        "CREATE ${selectedChannel.protocolTag} CHANNEL"
+                    }
+                )
             }
         }
     }

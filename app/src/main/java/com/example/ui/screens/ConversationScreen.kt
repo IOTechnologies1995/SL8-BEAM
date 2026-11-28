@@ -10,10 +10,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,9 +45,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
@@ -103,7 +108,9 @@ import com.example.model.RecipientInfo
 import com.example.ui.components.AttachmentChip
 import com.example.ui.components.ChannelWallpaperBackground
 import com.example.ui.components.ChannelWallpaperPickerDialog
+import com.example.ui.components.ContactInfoSheet
 import com.example.ui.components.EmojiEmoticonTray
+import com.example.ui.components.MessageActionSheet
 import com.example.ui.components.PhotoLightboxDialog
 import com.example.ui.components.ProtocolBadge
 import com.example.ui.components.ScheduleBeamDialog
@@ -159,8 +166,13 @@ fun ConversationScreen(
     var showRecipientsDialog by remember { mutableStateOf(false) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showEmojiTray by remember { mutableStateOf(false) }
+    var showContactInfoSheet by remember { mutableStateOf(false) }
+    var focusedContactInfo by remember { mutableStateOf<RecipientInfo?>(null) }
+    var activeActionMessage by remember { mutableStateOf<MessageEntity?>(null) }
     var previewPhotoAttachment by remember { mutableStateOf<AttachmentItem?>(null) }
     var previewVideoAttachment by remember { mutableStateOf<AttachmentItem?>(null) }
+
+    val isUnimplementedChannel = activeChannel == ChannelType.DISCORD || activeChannel == ChannelType.MESSENGER
 
     if (showEmojiTray) {
         BackHandler { showEmojiTray = false }
@@ -234,14 +246,38 @@ fun ConversationScreen(
                                     )
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = conv?.title ?: "Loading channel...",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = onSurf,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(chipShape)
+                                    .clickable(enabled = conv != null) {
+                                        focusedContactInfo = null
+                                        showContactInfoSheet = true
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("chat_header_contact_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = conv?.title ?: "Loading channel...",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = onSurf,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (conv != null) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ChevronRight,
+                                            contentDescription = "Open contact info",
+                                            tint = muted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                                 if (conv != null) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -249,7 +285,15 @@ fun ConversationScreen(
                                     ) {
                                         Text(
                                             text = if (conv.isGroup) {
-                                                "GROUP • ${conv.recipients.size} NODES"
+                                                val groupLabel = if (activeChannel == ChannelType.SMS ||
+                                                    activeChannel == ChannelType.MMS ||
+                                                    activeChannel == ChannelType.RCS
+                                                ) {
+                                                    "GROUP MMS • ${conv.recipients.size} PEOPLE"
+                                                } else {
+                                                    "GROUP • ${conv.recipients.size} PEOPLE"
+                                                }
+                                                groupLabel
                                             } else {
                                                 conv.recipients.firstOrNull()?.address
                                                     ?.ifBlank { conv.externalTargetId }
@@ -272,7 +316,7 @@ fun ConversationScreen(
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
-                                                    text = "RCS CAPABLE",
+                                                    text = "RCS",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = accentSoft
                                                 )
@@ -413,7 +457,69 @@ fun ConversationScreen(
                             onPhotoPreview = { att -> previewPhotoAttachment = att },
                             onVideoPreview = { att -> previewVideoAttachment = att },
                             onAttachmentClick = viewModel::openAttachment,
-                            onRetryClick = { viewModel.retryMessage(msg) }
+                            onRetryClick = { viewModel.retryMessage(msg) },
+                            onLongPress = { activeActionMessage = msg },
+                            onReactionClick = { emoji -> viewModel.toggleReaction(msg.id, emoji) },
+                            onSenderClick = {
+                                if (conv != null) {
+                                    focusedContactInfo = findContactForSender(conv.recipients, msg.senderName)
+                                    showContactInfoSheet = true
+                                }
+                            }
+                        )
+                    }
+                }
+
+                if (isUnimplementedChannel) {
+                    Surface(
+                        color = cardColor.copy(alpha = 0.96f),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chat_unimplemented_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = null,
+                                tint = WarningAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "${activeChannel.displayName}: Feature not implemented yet",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = onSurf,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else if (custom.signatureEnabled && custom.signatureText.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(surf.copy(alpha = 0.88f))
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Draw,
+                            contentDescription = null,
+                            tint = accentPrimary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "SIGNATURE: ${custom.signatureText.trim()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accentSoft,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -495,20 +601,28 @@ fun ConversationScreen(
 
                         IconButton(
                             onClick = { showScheduleDialog = true },
+                            enabled = !isUnimplementedChannel,
                             modifier = Modifier.testTag("schedule_beam_button")
                         ) {
                             Icon(
                                 Icons.Filled.Schedule,
                                 contentDescription = "Schedule beam",
-                                tint = accentSoft
+                                tint = if (isUnimplementedChannel) muted else accentSoft
                             )
                         }
 
                         OutlinedTextField(
                             value = uiState.draftText,
                             onValueChange = viewModel::onDraftChanged,
+                            enabled = !isUnimplementedChannel,
                             placeholder = {
-                                Text("Transmit via ${conv?.channelType?.protocolTag ?: "BEAM"}...")
+                                Text(
+                                    if (isUnimplementedChannel) {
+                                        "Feature not implemented yet"
+                                    } else {
+                                        "Transmit via ${conv?.channelType?.protocolTag ?: "BEAM"}..."
+                                    }
+                                )
                             },
                             trailingIcon = {
                                 IconButton(
@@ -519,6 +633,7 @@ fun ConversationScreen(
                                             keyboardController?.hide()
                                         }
                                     },
+                                    enabled = !isUnimplementedChannel,
                                     modifier = Modifier.testTag("emoji_picker_button")
                                 ) {
                                     Icon(
@@ -541,7 +656,7 @@ fun ConversationScreen(
                                 showEmojiTray = false
                                 viewModel.sendNow()
                             },
-                            enabled = !uiState.isBusy && (uiState.draftText.isNotBlank() || uiState.pendingAttachments.isNotEmpty()),
+                            enabled = !isUnimplementedChannel && !uiState.isBusy && (uiState.draftText.isNotBlank() || uiState.pendingAttachments.isNotEmpty()),
                             modifier = Modifier
                                 .height(52.dp)
                                 .testTag("send_beam_button"),
@@ -634,16 +749,81 @@ fun ConversationScreen(
             onOpenExternal = { viewModel.openAttachment(video) }
         )
     }
+
+    if (showContactInfoSheet && conv != null) {
+        ContactInfoSheet(
+            conversation = conv,
+            initialFocusContact = focusedContactInfo,
+            onDismiss = {
+                showContactInfoSheet = false
+                focusedContactInfo = null
+            },
+            onCallContact = { phone -> viewModel.openDialer(phone) },
+            onCopyAddress = { addr -> viewModel.copyMessageText(addr, label = "BEAM Contact") },
+            onOpenSystemContact = { name, addr -> viewModel.openSystemContact(name, addr) },
+            onSaveAlias = { addr, newName -> viewModel.linkContactName(addr, newName) },
+            onManageGroup = { showRecipientsDialog = true }
+        )
+    }
+
+    activeActionMessage?.let { msg ->
+        MessageActionSheet(
+            message = msg,
+            onDismiss = { activeActionMessage = null },
+            onReact = { emoji -> viewModel.toggleReaction(msg.id, emoji) },
+            onCopy = {
+                val copyText = if (msg.channelType == ChannelType.EMAIL && msg.subject.isNotBlank()) {
+                    "${msg.subject}\n${msg.body}".trim()
+                } else {
+                    msg.body
+                }
+                viewModel.copyMessageText(copyText)
+            },
+            onViewContactInfo = if (!msg.isFromMe && conv != null) {
+                {
+                    focusedContactInfo = findContactForSender(conv.recipients, msg.senderName)
+                    showContactInfoSheet = true
+                }
+            } else {
+                null
+            },
+            onRetry = if (msg.status == MessageDeliveryStatus.FAILED) {
+                { viewModel.retryMessage(msg) }
+            } else {
+                null
+            },
+            onDelete = { viewModel.deleteMessage(msg.id) }
+        )
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private fun findContactForSender(
+    recipients: List<RecipientInfo>,
+    senderName: String
+): RecipientInfo? {
+    if (recipients.isEmpty()) return null
+    if (recipients.size == 1) return recipients.first()
+    val trimmed = senderName.trim()
+    val normSender = com.example.data.local.ContactDirectoryHelper.normalizePhoneKey(trimmed)
+    return recipients.firstOrNull { rec ->
+        rec.name.equals(trimmed, ignoreCase = true) ||
+            rec.address.equals(trimmed, ignoreCase = true) ||
+            (normSender.isNotBlank() &&
+                com.example.data.local.ContactDirectoryHelper.normalizePhoneKey(rec.address) == normSender)
+    } ?: RecipientInfo(name = trimmed.ifBlank { "Contact" }, address = trimmed)
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubbleRow(
     message: MessageEntity,
     onPhotoPreview: (AttachmentItem) -> Unit,
     onVideoPreview: (AttachmentItem) -> Unit,
     onAttachmentClick: (AttachmentItem) -> Unit,
-    onRetryClick: () -> Unit
+    onRetryClick: () -> Unit,
+    onLongPress: () -> Unit,
+    onReactionClick: (String) -> Unit,
+    onSenderClick: () -> Unit
 ) {
     val custom = LocalBeamCustomization.current
     val accentPrimary = MaterialTheme.colorScheme.primary
@@ -683,9 +863,9 @@ private fun MessageBubbleRow(
         else -> outline
     }
 
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start
+        horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
     ) {
         Column(
             modifier = Modifier
@@ -693,7 +873,12 @@ private fun MessageBubbleRow(
                 .clip(shape)
                 .background(containerColor)
                 .border(BorderStroke(1.dp, borderColor), shape)
-                .padding(horizontal = bubblePadH, vertical = bubblePadV),
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onLongPress
+                )
+                .padding(horizontal = bubblePadH, vertical = bubblePadV)
+                .testTag("message_bubble_${message.id}"),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (!isMe) {
@@ -701,7 +886,12 @@ private fun MessageBubbleRow(
                     text = message.senderName,
                     style = MaterialTheme.typography.labelSmall,
                     color = accent,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(custom.shapeStyle.chipShape(4.dp))
+                        .clickable(onClick = onSenderClick)
+                        .padding(vertical = 1.dp)
+                        .testTag("message_sender_${message.id}")
                 )
             }
 
@@ -926,6 +1116,57 @@ private fun MessageBubbleRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = ErrorCrimson.copy(alpha = 0.92f)
                 )
+            }
+        }
+
+        // Reaction pills strip (Google Messages / iMessage style)
+        val reactions = message.reactions
+        if (reactions.isNotEmpty()) {
+            val grouped = remember(reactions) {
+                reactions.groupBy { it.emoji }
+                    .map { (emoji, list) ->
+                        Triple(emoji, list.size, list.any { it.isFromMe })
+                    }
+            }
+            FlowRow(
+                modifier = Modifier
+                    .padding(top = 3.dp, start = 6.dp, end = 6.dp)
+                    .testTag("reaction_pills_${message.id}"),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                grouped.forEach { (emoji, count, isMine) ->
+                    Surface(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onReactionClick(emoji) },
+                        shape = CircleShape,
+                        color = if (isMine) accentContainer else cardColor.copy(alpha = 0.96f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isMine) accentPrimary else outline
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = emoji,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (count > 1) {
+                                Text(
+                                    text = count.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isMine) accentPrimary else onSurf,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -49,20 +49,40 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                     null
                 }
 
+                val ownPhoneKey = DirectSmsDispatcher.getOwnPhoneNumberKey(context)
+                val inlinePeers = inlineRetrieve?.distinctPeerAddresses(
+                    ownPhoneKey = ownPhoneKey,
+                    normalizeKey = ContactDirectoryHelper::normalizePhoneKey
+                ).orEmpty()
+
                 val extractedSender = inlineRetrieve?.fromAddress?.takeIf { it.isNotBlank() }
                     ?: notif.fromAddress?.takeIf { it.isNotBlank() }
                     ?: "MMS Carrier"
                 val senderKey = ContactDirectoryHelper.normalizePhoneKey(extractedSender)
+                val isInlineGroup = inlinePeers.size > 1
 
-                val existingConv = convDao.getAllConversationsOnce().firstOrNull { conv ->
-                    !conv.isGroup &&
-                        (conv.channelType == ChannelType.MMS ||
-                            conv.channelType == ChannelType.SMS ||
-                            conv.channelType == ChannelType.RCS) &&
-                        conv.recipients.any {
-                            ContactDirectoryHelper.normalizePhoneKey(it.address) == senderKey
-                        }
+                val allConversations = convDao.getAllConversationsOnce()
+                val existingConv = if (isInlineGroup) {
+                    val peerKeySet = inlinePeers.map { ContactDirectoryHelper.normalizePhoneKey(it) }.toSet()
+                    allConversations.firstOrNull { conv ->
+                        conv.isGroup &&
+                            (conv.channelType == ChannelType.MMS ||
+                                conv.channelType == ChannelType.SMS ||
+                                conv.channelType == ChannelType.RCS) &&
+                            conv.recipients.map { ContactDirectoryHelper.normalizePhoneKey(it.address) }.toSet() == peerKeySet
+                    }
+                } else {
+                    allConversations.firstOrNull { conv ->
+                        !conv.isGroup &&
+                            (conv.channelType == ChannelType.MMS ||
+                                conv.channelType == ChannelType.SMS ||
+                                conv.channelType == ChannelType.RCS) &&
+                            conv.recipients.any {
+                                ContactDirectoryHelper.normalizePhoneKey(it.address) == senderKey
+                            }
+                    }
                 }
+
                 val existingCandidateName = existingConv?.recipients
                     ?.firstOrNull { ContactDirectoryHelper.normalizePhoneKey(it.address) == senderKey }
                     ?.name
@@ -89,16 +109,43 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                         }
                     }.trim()
                     val previewText = buildMediaPreviewSummary(finalBody, inlineRetrieve.attachments)
-                    upsertOrUpdateConversation(
-                        convDao = convDao,
-                        msgDao = msgDao,
-                        existingConv = existingConv,
-                        convId = convId,
-                        extractedSender = extractedSender,
-                        resolvedName = resolvedName,
-                        previewText = previewText,
-                        timestamp = now
-                    )
+                    if (isInlineGroup) {
+                        val resolvedPeers = inlinePeers.map { addr ->
+                            val name = ContactDirectoryHelper.resolveAndCacheContactName(
+                                context = context,
+                                contactLinkDao = contactDao,
+                                address = addr
+                            )
+                            RecipientInfo(name, addr)
+                        }
+                        if (existingConv == null) {
+                            convDao.upsertConversation(
+                                ConversationEntity(
+                                    id = convId,
+                                    title = resolvedPeers.joinToString(", ") { it.name },
+                                    isGroup = true,
+                                    channelType = ChannelType.MMS,
+                                    recipientsJson = BeamJson.encodeRecipients(resolvedPeers),
+                                    lastMessagePreview = "$resolvedName: $previewText",
+                                    lastMessageTimestamp = now,
+                                    unreadCount = 1
+                                )
+                            )
+                        } else {
+                            convDao.updateIncomingLastMessage(convId, "$resolvedName: $previewText", now)
+                        }
+                    } else {
+                        upsertOrUpdateConversation(
+                            convDao = convDao,
+                            msgDao = msgDao,
+                            existingConv = existingConv,
+                            convId = convId,
+                            extractedSender = extractedSender,
+                            resolvedName = resolvedName,
+                            previewText = previewText,
+                            timestamp = now
+                        )
+                    }
                     msgDao.insertMessage(
                         MessageEntity(
                             id = messageId,
@@ -113,7 +160,13 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                             status = MessageDeliveryStatus.DELIVERED
                         )
                     )
-                    notifyIncoming(app, context, convId, resolvedName, previewText)
+                    val notifTitle = if (isInlineGroup) {
+                        existingConv?.title ?: inlinePeers.size.let { "Group ($it)" }
+                    } else {
+                        resolvedName
+                    }
+                    val notifBody = if (isInlineGroup) "$resolvedName: $previewText" else previewText
+                    notifyIncoming(app, context, convId, notifTitle, notifBody)
                     return@launch
                 }
 

@@ -22,11 +22,38 @@ data class MmsNotificationInd(
 
 data class ParsedMmsRetrieve(
     val fromAddress: String?,
+    val toAddresses: List<String> = emptyList(),
+    val ccAddresses: List<String> = emptyList(),
     val subject: String,
     val textBody: String,
     val attachments: List<AttachmentItem>,
     val rawPartCount: Int
-)
+) {
+    /**
+     * Returns all distinct peer addresses (From + To + Cc) excluding the user's own number.
+     * When size > 1, this MMS belongs to a Group MMS thread.
+     */
+    fun distinctPeerAddresses(ownPhoneKey: String?, normalizeKey: (String) -> String): List<String> {
+        val seenKeys = mutableSetOf<String>()
+        val result = mutableListOf<String>()
+        val candidates = buildList {
+            fromAddress?.takeIf { it.isNotBlank() }?.let { add(it) }
+            addAll(toAddresses)
+            addAll(ccAddresses)
+        }
+        candidates.forEach { raw ->
+            val cleaned = raw.trim()
+            if (cleaned.isBlank() || cleaned.equals("insert-address-token", ignoreCase = true)) return@forEach
+            val key = normalizeKey(cleaned)
+            if (key.isBlank()) return@forEach
+            if (!ownPhoneKey.isNullOrBlank() && key == ownPhoneKey) return@forEach
+            if (seenKeys.add(key)) {
+                result.add(cleaned)
+            }
+        }
+        return result
+    }
+}
 
 /**
  * Spec-compliant OMA MMS (WAP-209) binary PDU parser for incoming M-Notification.ind
@@ -161,6 +188,8 @@ object MmsPduParser {
     ): ParsedMmsRetrieve {
         val reader = PduReader(pdu)
         var fromAddress: String? = null
+        val toAddresses = mutableListOf<String>()
+        val ccAddresses = mutableListOf<String>()
         var subject = ""
         var topContentType = "application/vnd.wap.multipart.mixed"
 
@@ -180,7 +209,19 @@ object MmsPduParser {
                 0x8B -> reader.readTextString() // Message-Id
                 0x85 -> reader.readLongInteger() // Date
                 0x89 -> fromAddress = parseFromHeader(reader) // From
-                0x97, 0x82, 0x81 -> reader.readEncodedStringValue() // To, Cc, Bcc
+                0x97 -> { // To
+                    val addr = stripPlmnSuffix(reader.readEncodedStringValue())
+                    if (addr.isNotBlank() && !addr.equals("insert-address-token", ignoreCase = true)) {
+                        toAddresses.add(addr)
+                    }
+                }
+                0x82 -> { // Cc
+                    val addr = stripPlmnSuffix(reader.readEncodedStringValue())
+                    if (addr.isNotBlank() && !addr.equals("insert-address-token", ignoreCase = true)) {
+                        ccAddresses.add(addr)
+                    }
+                }
+                0x81 -> reader.readEncodedStringValue() // Bcc
                 0x96 -> subject = reader.readEncodedStringValue() // Subject
                 0x8A -> { // X-Mms-Message-Class
                     val next = reader.peekUnsignedByte()
@@ -205,7 +246,15 @@ object MmsPduParser {
         var rawPartCount = 0
 
         if (!reader.hasRemaining()) {
-            return ParsedMmsRetrieve(cleanFrom, subject.trim(), "", emptyList(), 0)
+            return ParsedMmsRetrieve(
+                fromAddress = cleanFrom,
+                toAddresses = toAddresses.distinct(),
+                ccAddresses = ccAddresses.distinct(),
+                subject = subject.trim(),
+                textBody = "",
+                attachments = emptyList(),
+                rawPartCount = 0
+            )
         }
 
         val isMultipart = topContentType.contains("multipart", ignoreCase = true)
@@ -256,6 +305,8 @@ object MmsPduParser {
 
         return ParsedMmsRetrieve(
             fromAddress = cleanFrom,
+            toAddresses = toAddresses.distinct(),
+            ccAddresses = ccAddresses.distinct(),
             subject = subject.trim(),
             textBody = textParts.joinToString("\n").trim(),
             attachments = attachments,

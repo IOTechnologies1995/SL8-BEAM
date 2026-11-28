@@ -93,6 +93,15 @@ interface MessageDao {
     @Query("UPDATE messages SET senderName = :senderName WHERE conversationId = :conversationId AND isFromMe = 0")
     suspend fun updateIncomingSenderName(conversationId: String, senderName: String)
 
+    @Query("UPDATE messages SET reactionsJson = :reactionsJson WHERE id = :messageId")
+    suspend fun updateMessageReactions(messageId: String, reactionsJson: String)
+
+    @Query("UPDATE messages SET conversationId = :newConversationId WHERE id = :messageId")
+    suspend fun moveMessageToConversation(messageId: String, newConversationId: String)
+
+    @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId")
+    suspend fun countMessagesInConversation(conversationId: String): Int
+
     @Query("DELETE FROM messages WHERE id = :messageId")
     suspend fun deleteMessage(messageId: String)
 

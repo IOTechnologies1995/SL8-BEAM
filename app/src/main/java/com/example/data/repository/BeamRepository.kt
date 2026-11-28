@@ -36,6 +36,7 @@ import com.example.model.ChannelType
 import com.example.model.ChannelWallpaperConfig
 import com.example.model.EmailBridgeConfig
 import com.example.model.MessageDeliveryStatus
+import com.example.model.MessageReaction
 import com.example.model.RecipientInfo
 import com.example.model.ScheduledBeamStatus
 import com.example.worker.BeamNotificationHelper
@@ -174,6 +175,12 @@ class BeamRepository(
         preferences.setNotificationRingtone(uri, title)
     }
 
+    suspend fun setSignatureEnabled(enabled: Boolean) =
+        preferences.setSignatureEnabled(enabled)
+
+    suspend fun setSignatureText(text: String) =
+        preferences.setSignatureText(text)
+
     fun triggerTestNotification(): Boolean = BeamNotificationHelper.showTestNotification(appContext)
 
     fun playSendSound() = soundPlayer.playSendSound()
@@ -221,6 +228,49 @@ class BeamRepository(
 
     fun openDefaultAppsSettings(): Result<Unit> =
         SystemDispatchHelper.openDefaultAppsSettings(appContext)
+
+    fun copyTextToClipboard(label: String, text: String): Boolean =
+        SystemDispatchHelper.copyToClipboard(appContext, label, text)
+
+    fun openDialer(phoneNumber: String): Result<Unit> =
+        SystemDispatchHelper.openDialer(appContext, phoneNumber)
+
+    fun openOrCreateSystemContact(displayName: String, address: String): Result<Unit> =
+        SystemDispatchHelper.openOrCreateSystemContact(appContext, displayName, address)
+
+    suspend fun toggleMessageReaction(messageId: String, emoji: String): Result<List<MessageReaction>> = runCatching {
+        val cleanEmoji = emoji.trim()
+        require(cleanEmoji.isNotEmpty()) { "Reaction emoji cannot be empty." }
+        val existingMsg = messageDao.getMessageById(messageId)
+            ?: throw IllegalStateException("Message not found.")
+        val current = existingMsg.reactions.toMutableList()
+        val myExistingIdx = current.indexOfFirst { it.isFromMe }
+        if (myExistingIdx >= 0) {
+            if (current[myExistingIdx].emoji == cleanEmoji) {
+                current.removeAt(myExistingIdx)
+            } else {
+                current[myExistingIdx] = MessageReaction(
+                    emoji = cleanEmoji,
+                    reactorName = "You",
+                    isFromMe = true
+                )
+            }
+        } else {
+            current.add(
+                MessageReaction(
+                    emoji = cleanEmoji,
+                    reactorName = "You",
+                    isFromMe = true
+                )
+            )
+        }
+        messageDao.updateMessageReactions(messageId, BeamJson.encodeReactions(current))
+        current
+    }
+
+    suspend fun deleteMessage(messageId: String) {
+        messageDao.deleteMessage(messageId)
+    }
 
     suspend fun saveContactLink(info: RecipientInfo) {
         if (ContactDirectoryHelper.isMeaningfulContactName(info.name, info.address)) {
@@ -364,6 +414,32 @@ class BeamRepository(
                 }
                 return updated
             }
+        } else if (isCarrierChannel && resolvedRecipients.size > 1) {
+            val targetKeys = resolvedRecipients.map { ContactDirectoryHelper.normalizePhoneKey(it.address) }
+                .filter { it.isNotBlank() }
+                .toSet()
+            if (targetKeys.size > 1) {
+                val existingGroup = conversationDao.getAllConversationsOnce().firstOrNull { conv ->
+                    conv.isGroup &&
+                        (conv.channelType == ChannelType.SMS ||
+                            conv.channelType == ChannelType.MMS ||
+                            conv.channelType == ChannelType.RCS) &&
+                        conv.recipients.map { ContactDirectoryHelper.normalizePhoneKey(it.address) }
+                            .filter { it.isNotBlank() }
+                            .toSet() == targetKeys
+                }
+                if (existingGroup != null) {
+                    val updatedTitle = title.trim().ifBlank { existingGroup.title }
+                    val updated = existingGroup.copy(
+                        title = updatedTitle,
+                        channelType = channelType,
+                        recipientsJson = BeamJson.encodeRecipients(resolvedRecipients),
+                        rcsCapabilitiesActive = rcsEnabled || existingGroup.rcsCapabilitiesActive || channelType == ChannelType.RCS
+                    )
+                    conversationDao.upsertConversation(updated)
+                    return updated
+                }
+            }
         }
 
         val cleanTitle = title.trim().ifBlank {
@@ -483,13 +559,25 @@ class BeamRepository(
             overrideChannel
         }
 
+        if (effectiveChannel == ChannelType.DISCORD || effectiveChannel == ChannelType.MESSENGER) {
+            soundPlayer.playErrorSound()
+            return Result.failure(UnsupportedOperationException("Feature not implemented yet"))
+        }
+
+        val customization = preferences.customizationConfig.first()
+        val finalBody = if (trimmedBody.isNotEmpty()) {
+            customization.applySignature(trimmedBody)
+        } else {
+            ""
+        }
+
         val now = System.currentTimeMillis()
         val messageId = UUID.randomUUID().toString()
         val effectiveSubject = (subjectOverride ?: conversation.subject).trim().ifBlank { "BEAM Transmission" }
         val preview = if (effectiveChannel == ChannelType.EMAIL) {
-            "[$effectiveSubject] ${trimmedBody.ifBlank { "${attachments.size} attachment(s)" }}"
+            "[$effectiveSubject] ${finalBody.ifBlank { "${attachments.size} attachment(s)" }}"
         } else {
-            trimmedBody.ifBlank { "${attachments.size} attachment${if (attachments.size > 1) "s" else ""}" }
+            finalBody.ifBlank { "${attachments.size} attachment${if (attachments.size > 1) "s" else ""}" }
         }
 
         val carrierRecipients = conversation.recipients.ifEmpty {
@@ -497,35 +585,68 @@ class BeamRepository(
                 listOf(RecipientInfo(it, it))
             }.orEmpty()
         }
+        val isCarrierGroup = carrierRecipients.size > 1
 
         val result: Result<DispatchOutcome> = when (effectiveChannel) {
             ChannelType.SMS -> {
-                val pendingMsg = MessageEntity(
-                    id = messageId,
-                    conversationId = conversation.id,
-                    senderName = "You",
-                    isFromMe = true,
-                    body = trimmedBody,
-                    channelType = ChannelType.SMS,
-                    attachmentsJson = "[]",
-                    timestamp = now,
-                    status = MessageDeliveryStatus.SENDING
-                )
-                messageDao.insertMessage(pendingMsg)
+                if (isCarrierGroup) {
+                    // True Group SMS/MMS requires an OMA Group MMS PDU with all To headers
+                    val pendingMsg = MessageEntity(
+                        id = messageId,
+                        conversationId = conversation.id,
+                        senderName = "You",
+                        isFromMe = true,
+                        body = finalBody,
+                        channelType = ChannelType.MMS,
+                        attachmentsJson = BeamJson.encodeAttachments(attachments),
+                        timestamp = now,
+                        status = MessageDeliveryStatus.SENDING
+                    )
+                    messageDao.insertMessage(pendingMsg)
 
-                val directRes = DirectSmsDispatcher.sendDirectSms(
-                    context = appContext,
-                    messageId = messageId,
-                    recipients = carrierRecipients,
-                    body = trimmedBody
-                )
-                if (directRes.isSuccess) {
-                    conversationDao.updateLastMessage(conversation.id, preview, now)
-                    Result.success(DispatchOutcome(directRes.getOrThrow(), pendingMsg))
+                    val groupRes = DirectSmsDispatcher.sendDirectMms(
+                        context = appContext,
+                        messageId = messageId,
+                        recipients = carrierRecipients,
+                        body = finalBody,
+                        attachments = attachments
+                    )
+                    if (groupRes.isSuccess) {
+                        conversationDao.updateLastMessage(conversation.id, preview, now)
+                        Result.success(DispatchOutcome(groupRes.getOrThrow(), pendingMsg))
+                    } else {
+                        val reason = groupRes.exceptionOrNull()?.message ?: "Group MMS dispatch failed"
+                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, reason)
+                        Result.failure(groupRes.exceptionOrNull() ?: IllegalStateException(reason))
+                    }
                 } else {
-                    val reason = directRes.exceptionOrNull()?.message ?: "SMS dispatch failed"
-                    messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, reason)
-                    Result.failure(directRes.exceptionOrNull() ?: IllegalStateException(reason))
+                    val pendingMsg = MessageEntity(
+                        id = messageId,
+                        conversationId = conversation.id,
+                        senderName = "You",
+                        isFromMe = true,
+                        body = finalBody,
+                        channelType = ChannelType.SMS,
+                        attachmentsJson = "[]",
+                        timestamp = now,
+                        status = MessageDeliveryStatus.SENDING
+                    )
+                    messageDao.insertMessage(pendingMsg)
+
+                    val directRes = DirectSmsDispatcher.sendDirectSms(
+                        context = appContext,
+                        messageId = messageId,
+                        recipients = carrierRecipients,
+                        body = finalBody
+                    )
+                    if (directRes.isSuccess) {
+                        conversationDao.updateLastMessage(conversation.id, preview, now)
+                        Result.success(DispatchOutcome(directRes.getOrThrow(), pendingMsg))
+                    } else {
+                        val reason = directRes.exceptionOrNull()?.message ?: "SMS dispatch failed"
+                        messageDao.updateMessageStatus(messageId, MessageDeliveryStatus.FAILED, reason)
+                        Result.failure(directRes.exceptionOrNull() ?: IllegalStateException(reason))
+                    }
                 }
             }
 
@@ -535,7 +656,7 @@ class BeamRepository(
                     conversationId = conversation.id,
                     senderName = "You",
                     isFromMe = true,
-                    body = trimmedBody,
+                    body = finalBody,
                     channelType = ChannelType.MMS,
                     attachmentsJson = BeamJson.encodeAttachments(attachments),
                     timestamp = now,
@@ -548,7 +669,7 @@ class BeamRepository(
                     messageId = messageId,
                     channelType = ChannelType.MMS,
                     recipients = carrierRecipients,
-                    body = trimmedBody,
+                    body = finalBody,
                     attachments = attachments
                 )
                 if (mmsRes.isSuccess) {
@@ -569,7 +690,7 @@ class BeamRepository(
                         context = appContext,
                         channelType = ChannelType.RCS,
                         recipients = carrierRecipients,
-                        body = trimmedBody,
+                        body = finalBody,
                         attachments = attachments,
                         preferGoogleMessages = true
                     ).map { statusMsg ->
@@ -578,7 +699,7 @@ class BeamRepository(
                             conversationId = conversation.id,
                             senderName = "You",
                             isFromMe = true,
-                            body = trimmedBody,
+                            body = finalBody,
                             channelType = ChannelType.RCS,
                             attachmentsJson = BeamJson.encodeAttachments(attachments),
                             timestamp = now,
@@ -594,7 +715,7 @@ class BeamRepository(
                         conversationId = conversation.id,
                         senderName = "You",
                         isFromMe = true,
-                        body = trimmedBody,
+                        body = finalBody,
                         channelType = ChannelType.RCS,
                         attachmentsJson = BeamJson.encodeAttachments(attachments),
                         timestamp = now,
@@ -602,12 +723,13 @@ class BeamRepository(
                     )
                     messageDao.insertMessage(pendingMsg)
 
-                    val rcsRes = if (attachments.isNotEmpty()) {
+                    val useGroupOrMediaMms = attachments.isNotEmpty() || isCarrierGroup
+                    val rcsRes = if (useGroupOrMediaMms) {
                         DirectSmsDispatcher.sendDirectMms(
                             context = appContext,
                             messageId = messageId,
                             recipients = carrierRecipients,
-                            body = trimmedBody,
+                            body = finalBody,
                             attachments = attachments
                         )
                     } else {
@@ -615,15 +737,20 @@ class BeamRepository(
                             context = appContext,
                             messageId = messageId,
                             recipients = carrierRecipients,
-                            body = trimmedBody
+                            body = finalBody
                         )
                     }
                     if (rcsRes.isSuccess) {
                         conversationDao.updateLastMessage(conversation.id, preview, now)
-                        val banner = if (attachments.isNotEmpty()) {
-                            "Transmitted media via carrier MMS inside BEAM"
-                        } else {
-                            "Transmitted via Carrier SMS inside BEAM"
+                        val banner = when {
+                            isCarrierGroup && attachments.isNotEmpty() ->
+                                "Transmitted Group MMS media (${carrierRecipients.size} nodes) inside BEAM"
+                            isCarrierGroup ->
+                                "Transmitted Group MMS (${carrierRecipients.size} nodes) inside BEAM"
+                            attachments.isNotEmpty() ->
+                                "Transmitted media via carrier MMS inside BEAM"
+                            else ->
+                                "Transmitted via Carrier SMS inside BEAM"
                         }
                         Result.success(DispatchOutcome(banner, pendingMsg))
                     } else {
@@ -648,7 +775,7 @@ class BeamRepository(
                         config = emailCfg,
                         toAddresses = toList,
                         subject = effectiveSubject,
-                        body = trimmedBody,
+                        body = finalBody,
                         attachments = attachments
                     ).map { remoteMsgId ->
                         val msg = MessageEntity(
@@ -657,7 +784,7 @@ class BeamRepository(
                             senderName = "You",
                             isFromMe = true,
                             subject = effectiveSubject,
-                            body = trimmedBody,
+                            body = finalBody,
                             channelType = ChannelType.EMAIL,
                             attachmentsJson = BeamJson.encodeAttachments(attachments),
                             timestamp = now,
@@ -673,7 +800,7 @@ class BeamRepository(
                         context = appContext,
                         recipients = conversation.recipients,
                         subject = effectiveSubject,
-                        body = trimmedBody,
+                        body = finalBody,
                         attachments = attachments
                     ).map { statusMsg ->
                         val msg = MessageEntity(
@@ -682,7 +809,7 @@ class BeamRepository(
                             senderName = "You",
                             isFromMe = true,
                             subject = effectiveSubject,
-                            body = trimmedBody,
+                            body = finalBody,
                             channelType = ChannelType.EMAIL,
                             attachmentsJson = BeamJson.encodeAttachments(attachments),
                             timestamp = now,
@@ -695,95 +822,8 @@ class BeamRepository(
                 }
             }
 
-            ChannelType.DISCORD -> {
-                val cfg = integrationDao.getConfig(ChannelType.DISCORD.name)
-                val targetChannel = conversation.externalTargetId.ifBlank { cfg?.targetChannelId.orEmpty() }
-                val webhookUrl = cfg?.primarySecretOrUrl.orEmpty()
-                val botToken = cfg?.secondarySecret.orEmpty()
-
-                val remoteResult = when {
-                    webhookUrl.startsWith("https://discord") -> {
-                        discordBridge.sendWebhookMessage(appContext, webhookUrl, trimmedBody, attachments)
-                    }
-                    botToken.isNotBlank() && targetChannel.isNotBlank() -> {
-                        discordBridge.sendBotMessage(appContext, botToken, targetChannel, trimmedBody, attachments)
-                    }
-                    else -> Result.failure(
-                        IllegalStateException("Configure a Discord Webhook URL or Bot Token in Nexus first.")
-                    )
-                }
-
-                remoteResult.map { externalId ->
-                    val msg = MessageEntity(
-                        id = messageId,
-                        conversationId = conversation.id,
-                        senderName = "You",
-                        isFromMe = true,
-                        body = trimmedBody,
-                        channelType = ChannelType.DISCORD,
-                        attachmentsJson = BeamJson.encodeAttachments(attachments),
-                        timestamp = now,
-                        status = MessageDeliveryStatus.DELIVERED,
-                        externalMessageId = externalId
-                    )
-                    messageDao.insertMessage(msg)
-                    conversationDao.updateLastMessage(conversation.id, preview, now)
-                    DispatchOutcome("Transmitted live to Discord", msg)
-                }
-            }
-
-            ChannelType.MESSENGER -> {
-                val cfg = integrationDao.getConfig(ChannelType.MESSENGER.name)
-                val pageToken = cfg?.primarySecretOrUrl.orEmpty()
-                val targetPsid = conversation.externalTargetId.ifBlank { cfg?.targetChannelId.orEmpty() }
-
-                if (pageToken.isNotBlank() && targetPsid.isNotBlank() && attachments.isEmpty()) {
-                    val apiRes = messengerBridge.sendGraphMessage(pageToken, targetPsid, trimmedBody)
-                    if (apiRes.isSuccess) {
-                        val externalId = apiRes.getOrNull()
-                        val msg = MessageEntity(
-                            id = messageId,
-                            conversationId = conversation.id,
-                            senderName = "You",
-                            isFromMe = true,
-                            body = trimmedBody,
-                            channelType = ChannelType.MESSENGER,
-                            attachmentsJson = "[]",
-                            timestamp = now,
-                            status = MessageDeliveryStatus.DELIVERED,
-                            externalMessageId = externalId
-                        )
-                        messageDao.insertMessage(msg)
-                        conversationDao.updateLastMessage(conversation.id, preview, now)
-                        soundPlayer.playSendSound()
-                        return Result.success(DispatchOutcome("Transmitted via Meta Graph API", msg))
-                    }
-                }
-
-                val handle = conversation.externalTargetId.ifBlank {
-                    conversation.recipients.firstOrNull()?.address.orEmpty()
-                }
-                SystemDispatchHelper.dispatchMessengerShareOrDeepLink(
-                    context = appContext,
-                    handleOrTarget = handle,
-                    body = trimmedBody,
-                    attachments = attachments
-                ).map { statusMsg ->
-                    val msg = MessageEntity(
-                        id = messageId,
-                        conversationId = conversation.id,
-                        senderName = "You",
-                        isFromMe = true,
-                        body = trimmedBody,
-                        channelType = ChannelType.MESSENGER,
-                        attachmentsJson = BeamJson.encodeAttachments(attachments),
-                        timestamp = now,
-                        status = MessageDeliveryStatus.HANDED_TO_SYSTEM
-                    )
-                    messageDao.insertMessage(msg)
-                    conversationDao.updateLastMessage(conversation.id, preview, now)
-                    DispatchOutcome(statusMsg, msg)
-                }
+            ChannelType.DISCORD, ChannelType.MESSENGER -> {
+                Result.failure(UnsupportedOperationException("Feature not implemented yet"))
             }
         }
 
@@ -1062,18 +1102,70 @@ class BeamRepository(
                 val preview = mms.body.ifBlank {
                     "${mms.attachments.size} attachment${if (mms.attachments.size > 1) "s" else ""}"
                 }
-                val (conv, resolvedName) = resolveOrCreateCarrierConv(
-                    address = mms.address,
-                    defaultChannel = ChannelType.MMS,
-                    previewText = preview,
-                    timestamp = mms.timestamp,
-                    isFromMe = mms.isFromMe
-                )
+                val distinctPeers = mms.participantAddresses
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinctBy { ContactDirectoryHelper.normalizePhoneKey(it).ifBlank { it } }
+
+                val (conv, senderDisplayName) = if (distinctPeers.size > 1) {
+                    val peerKeys = distinctPeers.map { ContactDirectoryHelper.normalizePhoneKey(it) }
+                        .filter { it.isNotBlank() }
+                        .toSet()
+                    var groupConv = existingConversations.firstOrNull { c ->
+                        c.isGroup &&
+                            (c.channelType == ChannelType.SMS ||
+                                c.channelType == ChannelType.MMS ||
+                                c.channelType == ChannelType.RCS) &&
+                            c.recipients.map { ContactDirectoryHelper.normalizePhoneKey(it.address) }
+                                .filter { it.isNotBlank() }
+                                .toSet() == peerKeys
+                    }
+                    val resolvedList = distinctPeers.map { addr ->
+                        val nm = ContactDirectoryHelper.resolveAndCacheContactName(
+                            context = appContext,
+                            contactLinkDao = contactLinkDao,
+                            address = addr
+                        )
+                        RecipientInfo(name = nm, address = addr)
+                    }
+                    if (groupConv == null) {
+                        val groupTitle = resolvedList.joinToString(", ") { it.name.ifBlank { it.address } }
+                        groupConv = ConversationEntity(
+                            id = UUID.randomUUID().toString(),
+                            title = groupTitle,
+                            isGroup = true,
+                            channelType = ChannelType.MMS,
+                            recipientsJson = BeamJson.encodeRecipients(resolvedList),
+                            lastMessagePreview = preview,
+                            lastMessageTimestamp = mms.timestamp,
+                            unreadCount = if (mms.isFromMe) 0 else 1
+                        )
+                        conversationDao.upsertConversation(groupConv)
+                        existingConversations.add(groupConv)
+                    } else if (mms.timestamp >= groupConv.lastMessageTimestamp) {
+                        conversationDao.updateLastMessage(groupConv.id, preview, mms.timestamp)
+                    }
+                    val senderResolved = ContactDirectoryHelper.resolveAndCacheContactName(
+                        context = appContext,
+                        contactLinkDao = contactLinkDao,
+                        address = mms.address
+                    )
+                    groupConv to senderResolved
+                } else {
+                    resolveOrCreateCarrierConv(
+                        address = mms.address,
+                        defaultChannel = ChannelType.MMS,
+                        previewText = preview,
+                        timestamp = mms.timestamp,
+                        isFromMe = mms.isFromMe
+                    )
+                }
+
                 messageDao.insertMessage(
                     MessageEntity(
                         id = UUID.randomUUID().toString(),
                         conversationId = conv.id,
-                        senderName = if (mms.isFromMe) "You" else resolvedName,
+                        senderName = if (mms.isFromMe) "You" else senderDisplayName,
                         isFromMe = mms.isFromMe,
                         body = mms.body,
                         channelType = ChannelType.MMS,
@@ -1181,143 +1273,13 @@ class BeamRepository(
         botToken: String,
         channelId: String
     ): Result<String> {
-        val cleanWebhook = webhookUrl.trim()
-        val cleanToken = botToken.trim()
-        val cleanChannel = channelId.trim()
-
-        if (cleanWebhook.isBlank() && (cleanToken.isBlank() || cleanChannel.isBlank())) {
-            soundPlayer.playErrorSound()
-            return Result.failure(
-                IllegalArgumentException("Provide a Discord Webhook URL or a Bot Token + Channel ID.")
-            )
-        }
-
-        val statusSummary = if (cleanWebhook.isNotBlank()) {
-            val info = discordBridge.verifyWebhook(cleanWebhook).getOrElse {
-                soundPlayer.playErrorSound()
-                return Result.failure(it)
-            }
-            val resolvedChannel = cleanChannel.ifBlank { info.channelId }
-            integrationDao.upsertConfig(
-                IntegrationConfigEntity(
-                    channelKey = ChannelType.DISCORD.name,
-                    isEnabled = true,
-                    primarySecretOrUrl = cleanWebhook,
-                    secondarySecret = cleanToken,
-                    targetChannelId = resolvedChannel,
-                    displayName = info.name,
-                    lastStatusText = "Verified webhook: ${info.name}",
-                    lastVerifiedAt = System.currentTimeMillis()
-                )
-            )
-            "Verified Discord webhook: ${info.name}"
-        } else {
-            val synced = discordBridge.fetchChannelMessages(cleanToken, cleanChannel, 5).getOrElse {
-                soundPlayer.playErrorSound()
-                return Result.failure(it)
-            }
-            integrationDao.upsertConfig(
-                IntegrationConfigEntity(
-                    channelKey = ChannelType.DISCORD.name,
-                    isEnabled = true,
-                    primarySecretOrUrl = "",
-                    secondarySecret = cleanToken,
-                    targetChannelId = cleanChannel,
-                    displayName = "Discord #$cleanChannel",
-                    lastStatusText = "Bot connected (${synced.size} recent messages)",
-                    lastVerifiedAt = System.currentTimeMillis()
-                )
-            )
-            "Connected Discord Bot to channel $cleanChannel"
-        }
-        soundPlayer.playReceiveSound()
-        return Result.success(statusSummary)
+        soundPlayer.playErrorSound()
+        return Result.failure(UnsupportedOperationException("Feature not implemented yet"))
     }
 
     suspend fun syncDiscordChannelIntoConversation(conversationId: String): Result<Int> {
-        val cfg = integrationDao.getConfig(ChannelType.DISCORD.name)
-        if (cfg == null) {
-            soundPlayer.playErrorSound()
-            return Result.failure(IllegalStateException("Configure Discord in Nexus first."))
-        }
-        val conv = conversationDao.getConversationById(conversationId)
-        if (conv == null) {
-            soundPlayer.playErrorSound()
-            return Result.failure(IllegalStateException("Conversation not found."))
-        }
-
-        val channelId = conv.externalTargetId.ifBlank { cfg.targetChannelId }
-        if (cfg.secondarySecret.isBlank() || channelId.isBlank()) {
-            soundPlayer.playErrorSound()
-            return Result.failure(
-                IllegalStateException("Syncing history requires a Discord Bot Token and Channel ID in Nexus.")
-            )
-        }
-
-        val remoteMessages = discordBridge.fetchChannelMessages(cfg.secondarySecret, channelId, 25)
-            .getOrElse {
-                soundPlayer.playErrorSound()
-                return Result.failure(it)
-            }
-
-        var insertedCount = 0
-        var latestText = conv.lastMessagePreview
-        var latestTs = conv.lastMessageTimestamp
-
-        remoteMessages.forEach { remote ->
-            if (!messageDao.existsByExternalId(remote.id)) {
-                val parsedTs = parseIsoTimestamp(remote.timestamp)
-                val mappedAttachments = remote.attachments.map { att ->
-                    val ext = att.filename.substringAfterLast('.', "").lowercase()
-                    val ct = att.contentType.orEmpty()
-                    val inferredMime = when {
-                        ct.isNotBlank() -> ct
-                        ext == "png" -> "image/png"
-                        ext == "jpg" || ext == "jpeg" -> "image/jpeg"
-                        ext == "webp" -> "image/webp"
-                        ext == "gif" -> "image/gif"
-                        ext == "mp4" -> "video/mp4"
-                        else -> "application/octet-stream"
-                    }
-                    AttachmentItem(
-                        uriString = att.url,
-                        displayName = att.filename,
-                        mimeType = inferredMime,
-                        sizeBytes = att.size
-                    )
-                }
-                val textBody = remote.content.trim().ifBlank {
-                    if (mappedAttachments.isNotEmpty()) "" else "[Attachment]"
-                }
-                val previewLabel = textBody.ifBlank {
-                    "[${mappedAttachments.joinToString { it.displayName }}]"
-                }
-                messageDao.insertMessage(
-                    MessageEntity(
-                        id = UUID.randomUUID().toString(),
-                        conversationId = conversationId,
-                        senderName = remote.author.globalName ?: remote.author.username,
-                        isFromMe = false,
-                        body = textBody,
-                        channelType = ChannelType.DISCORD,
-                        attachmentsJson = BeamJson.encodeAttachments(mappedAttachments),
-                        timestamp = parsedTs,
-                        status = MessageDeliveryStatus.DELIVERED,
-                        externalMessageId = remote.id
-                    )
-                )
-                insertedCount++
-                if (parsedTs >= latestTs) {
-                    latestTs = parsedTs
-                    latestText = previewLabel
-                }
-            }
-        }
-        if (insertedCount > 0) {
-            conversationDao.updateLastMessage(conversationId, latestText, latestTs)
-            soundPlayer.playReceiveSound()
-        }
-        return Result.success(insertedCount)
+        soundPlayer.playErrorSound()
+        return Result.failure(UnsupportedOperationException("Feature not implemented yet"))
     }
 
     suspend fun saveAndVerifyMessengerConfig(
@@ -1325,110 +1287,13 @@ class BeamRepository(
         defaultRecipientPsid: String,
         defaultMeHandle: String
     ): Result<String> {
-        val token = pageAccessToken.trim()
-        val psid = defaultRecipientPsid.trim()
-        val handle = defaultMeHandle.trim()
-
-        if (token.isNotBlank()) {
-            val page = messengerBridge.verifyPageToken(token).getOrElse {
-                soundPlayer.playErrorSound()
-                return Result.failure(it)
-            }
-            integrationDao.upsertConfig(
-                IntegrationConfigEntity(
-                    channelKey = ChannelType.MESSENGER.name,
-                    isEnabled = true,
-                    primarySecretOrUrl = token,
-                    secondarySecret = handle,
-                    targetChannelId = psid,
-                    displayName = page.name,
-                    lastStatusText = "Graph API verified: ${page.name}",
-                    lastVerifiedAt = System.currentTimeMillis()
-                )
-            )
-            soundPlayer.playReceiveSound()
-            return Result.success("Connected Meta Page: ${page.name}")
-        }
-
-        if (handle.isNotBlank()) {
-            integrationDao.upsertConfig(
-                IntegrationConfigEntity(
-                    channelKey = ChannelType.MESSENGER.name,
-                    isEnabled = true,
-                    primarySecretOrUrl = "",
-                    secondarySecret = handle,
-                    targetChannelId = psid,
-                    displayName = "m.me/$handle",
-                    lastStatusText = "Deep-link bridge active (m.me/$handle)",
-                    lastVerifiedAt = System.currentTimeMillis()
-                )
-            )
-            soundPlayer.playReceiveSound()
-            return Result.success("Saved Messenger handle m.me/$handle")
-        }
-
         soundPlayer.playErrorSound()
-        return Result.failure(
-            IllegalArgumentException("Enter a Meta Page Access Token or an m.me username handle.")
-        )
+        return Result.failure(UnsupportedOperationException("Feature not implemented yet"))
     }
 
     suspend fun syncMessengerInbox(): Result<Int> {
-        val cfg = integrationDao.getConfig(ChannelType.MESSENGER.name)
-        val token = cfg?.primarySecretOrUrl.orEmpty()
-        if (token.isBlank()) {
-            soundPlayer.playErrorSound()
-            return Result.failure(IllegalStateException("Messenger sync requires a Meta Page Access Token in Nexus."))
-        }
-        val threads = messengerBridge.fetchPageConversations(token).getOrElse {
-            soundPlayer.playErrorSound()
-            return Result.failure(it)
-        }
-        var imported = 0
-        val existingConvs = conversationDao.getAllConversationsOnce().toMutableList()
-        threads.forEach { thread ->
-            val otherParticipant = thread.participants.data.firstOrNull()
-            val psid = otherParticipant?.id.orEmpty().ifBlank { thread.id }
-            val title = otherParticipant?.name?.ifBlank { "Messenger User" } ?: "Messenger Thread"
-
-            var conv = existingConvs.firstOrNull {
-                it.channelType == ChannelType.MESSENGER && it.externalTargetId == psid
-            }
-            if (conv == null) {
-                conv = ConversationEntity(
-                    id = UUID.randomUUID().toString(),
-                    title = title,
-                    isGroup = thread.participants.data.size > 2,
-                    channelType = ChannelType.MESSENGER,
-                    recipientsJson = BeamJson.encodeRecipients(listOf(RecipientInfo(title, psid))),
-                    externalTargetId = psid
-                )
-                conversationDao.upsertConversation(conv)
-                existingConvs.add(conv)
-            }
-            thread.messages.data.reversed().forEach { remote ->
-                if (!messageDao.existsByExternalId(remote.id) && remote.message.isNotBlank()) {
-                    val ts = parseIsoTimestamp(remote.createdTime)
-                    messageDao.insertMessage(
-                        MessageEntity(
-                            id = UUID.randomUUID().toString(),
-                            conversationId = conv.id,
-                            senderName = remote.from?.name?.ifBlank { title } ?: title,
-                            isFromMe = false,
-                            body = remote.message,
-                            channelType = ChannelType.MESSENGER,
-                            timestamp = ts,
-                            status = MessageDeliveryStatus.DELIVERED,
-                            externalMessageId = remote.id
-                        )
-                    )
-                    conversationDao.updateIncomingLastMessage(conv.id, remote.message, ts)
-                    imported++
-                }
-            }
-        }
-        if (imported > 0) soundPlayer.playReceiveSound()
-        return Result.success(imported)
+        soundPlayer.playErrorSound()
+        return Result.failure(UnsupportedOperationException("Feature not implemented yet"))
     }
 
     suspend fun disconnectIntegration(channelType: ChannelType) {

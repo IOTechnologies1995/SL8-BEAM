@@ -649,4 +649,175 @@ class ExampleRobolectricTest {
     assertEquals("Bea", com.example.ui.components.EmojiEmoticonCatalog.backspaceLastToken("Beam"))
     assertEquals("", com.example.ui.components.EmojiEmoticonCatalog.backspaceLastToken(""))
   }
+
+  @Test
+  fun `group mms pdu encodes multiple recipients smil photo and video and parses back cleanly`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val bmp = android.graphics.Bitmap.createBitmap(24, 24, android.graphics.Bitmap.Config.ARGB_8888)
+    val photoFile = File(app.cacheDir, "group_pic.jpg").apply {
+      outputStream().use { out ->
+        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+      }
+    }
+    bmp.recycle()
+
+    val mp4Bytes = byteArrayOf(
+      0, 0, 0, 16,
+      'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+      'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte(),
+      0, 0, 0, 0
+    )
+    val videoFile = File(app.cacheDir, "group_clip.mp4").apply { writeBytes(mp4Bytes) }
+
+    val recipients = listOf(
+      RecipientInfo("Alice", "+15550110001"),
+      RecipientInfo("Bob", "+15550110002")
+    )
+    val attachments = listOf(
+      AttachmentItem(Uri.fromFile(photoFile).toString(), "group_pic.jpg", "image/jpeg", photoFile.length()),
+      AttachmentItem(Uri.fromFile(videoFile).toString(), "group_clip.mp4", "video/mp4", videoFile.length())
+    )
+
+    val pdu = MmsPduBuilder.buildSendReqPdu(
+      context = app,
+      transactionId = "tx-group-42",
+      recipients = recipients,
+      body = "Squad media check",
+      attachments = attachments,
+      maxMmsBytes = 300 * 1024
+    )
+    assertEquals(0x8C.toByte(), pdu[0])
+    assertEquals(0x80.toByte(), pdu[1])
+
+    val parsed = MmsPduParser.parseRetrieveConfAndSaveMedia(app, "group-parse-test", pdu)
+    assertEquals("Squad media check", parsed.textBody)
+    assertEquals(2, parsed.toAddresses.size)
+    assertTrue(parsed.toAddresses.contains("+15550110001"))
+    assertTrue(parsed.toAddresses.contains("+15550110002"))
+    assertEquals(2, parsed.attachments.size)
+    assertTrue(parsed.attachments.any { it.isImage })
+    assertTrue(parsed.attachments.any { it.isVideo })
+
+    val peers = parsed.distinctPeerAddresses(ownPhoneKey = "5550110001") {
+      ContactDirectoryHelper.normalizePhoneKey(it)
+    }
+    assertEquals(listOf("+15550110002"), peers)
+  }
+
+  @Test
+  fun `message reactions toggle switch remove and persist in room`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val db = app.container.database
+    val repo = app.container.repository
+
+    runBlocking {
+      val conv = repo.createConversation(
+        title = "Reaction Test",
+        channelType = ChannelType.SMS,
+        recipients = listOf(RecipientInfo("Alex", "+15550120001"))
+      )
+      val msgId = "msg-react-1"
+      db.messageDao().insertMessage(
+        MessageEntity(
+          id = msgId,
+          conversationId = conv.id,
+          senderName = "Alex",
+          isFromMe = false,
+          body = "Are we still on for tonight?",
+          channelType = ChannelType.SMS,
+          timestamp = 30_000L,
+          status = MessageDeliveryStatus.DELIVERED
+        )
+      )
+
+      // Add reaction
+      val added = repo.toggleMessageReaction(msgId, "👍").getOrThrow()
+      assertEquals(1, added.size)
+      assertEquals("👍", added.first().emoji)
+
+      // Switch reaction emoji
+      val switched = repo.toggleMessageReaction(msgId, "❤️").getOrThrow()
+      assertEquals(1, switched.size)
+      assertEquals("❤️", switched.first().emoji)
+
+      // Tapping same emoji removes it
+      val cleared = repo.toggleMessageReaction(msgId, "❤️").getOrThrow()
+      assertTrue(cleared.isEmpty())
+
+      val stored = db.messageDao().getMessageById(msgId)
+      assertNotNull(stored)
+      assertTrue(stored!!.reactions.isEmpty())
+    }
+  }
+
+  @Test
+  fun `signature preferences persist and apply without double appending`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val repo = app.container.repository
+
+    runBlocking {
+      repo.setSignatureEnabled(true)
+      repo.setSignatureText("Sent via BEAM")
+      val cfg = repo.customizationConfig.first()
+      assertTrue(cfg.signatureEnabled)
+      assertEquals("Sent via BEAM", cfg.signatureText)
+
+      val signed = cfg.applySignature("On my way!")
+      assertEquals("On my way!\nSent via BEAM", signed)
+      // Applying again must not duplicate the signature
+      assertEquals(signed, cfg.applySignature(signed))
+
+      repo.setSignatureEnabled(false)
+      val disabledCfg = repo.customizationConfig.first()
+      assertEquals("On my way!", disabledCfg.applySignature("On my way!"))
+    }
+  }
+
+  @Test
+  fun `discord and messenger bridges report feature not implemented yet and group threads deduplicate`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val repo = app.container.repository
+
+    runBlocking {
+      val discordCfgRes = repo.saveAndVerifyDiscordConfig("https://discord.com/api/webhooks/1/2", "", "")
+      assertTrue(discordCfgRes.isFailure)
+      assertEquals("Feature not implemented yet", discordCfgRes.exceptionOrNull()?.message)
+
+      val messengerCfgRes = repo.saveAndVerifyMessengerConfig("tok", "123", "handle")
+      assertTrue(messengerCfgRes.isFailure)
+      assertEquals("Feature not implemented yet", messengerCfgRes.exceptionOrNull()?.message)
+
+      val discordConv = repo.createConversation(
+        title = "#ops",
+        channelType = ChannelType.DISCORD,
+        recipients = emptyList()
+      )
+      val sendRes = repo.sendMessage(discordConv, "Test", emptyList())
+      assertTrue(sendRes.isFailure)
+      assertEquals("Feature not implemented yet", sendRes.exceptionOrNull()?.message)
+
+      // Group thread deduplication regardless of recipient order or formatting
+      val groupA = repo.createConversation(
+        title = "",
+        channelType = ChannelType.MMS,
+        recipients = listOf(
+          RecipientInfo("Alice", "+1 (555) 013-0001"),
+          RecipientInfo("Bob", "+1 (555) 013-0002")
+        )
+      )
+      assertTrue(groupA.isGroup)
+      val groupB = repo.createConversation(
+        title = "",
+        channelType = ChannelType.SMS,
+        recipients = listOf(
+          RecipientInfo("Bob", "5550130002"),
+          RecipientInfo("Alice", "5550130001")
+        )
+      )
+      assertEquals(groupA.id, groupB.id)
+
+      // Clipboard helper copies text cleanly
+      assertTrue(repo.copyTextToClipboard("BEAM", "Copied message body"))
+    }
+  }
 }

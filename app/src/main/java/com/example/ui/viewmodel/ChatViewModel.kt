@@ -315,6 +315,45 @@ class ChatViewModel(
         }
     }
 
+    fun toggleReaction(messageId: String, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleMessageReaction(messageId, emoji).onFailure { err ->
+                _statusBanner.value = err.message ?: "Could not update reaction"
+            }
+        }
+    }
+
+    fun copyMessageText(text: String, label: String = "BEAM Message") {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            _statusBanner.value = "Nothing to copy"
+            return
+        }
+        val ok = repository.copyTextToClipboard(label, clean)
+        _statusBanner.value = if (ok) "Copied to clipboard" else "Could not access clipboard"
+    }
+
+    fun deleteMessage(messageId: String) {
+        viewModelScope.launch {
+            repository.deleteMessage(messageId)
+            _statusBanner.value = "Message removed"
+        }
+    }
+
+    fun openDialer(phoneNumber: String) {
+        repository.openDialer(phoneNumber).onFailure { err ->
+            repository.playErrorSound()
+            _statusBanner.value = err.message ?: "Could not open phone dialer"
+        }
+    }
+
+    fun openSystemContact(displayName: String, address: String) {
+        repository.openOrCreateSystemContact(displayName, address).onFailure { err ->
+            repository.playErrorSound()
+            _statusBanner.value = err.message ?: "Could not open system contacts"
+        }
+    }
+
     class Factory(
         private val repository: BeamRepository,
         private val conversationId: String,

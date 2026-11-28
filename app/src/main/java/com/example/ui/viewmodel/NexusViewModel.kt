@@ -248,6 +248,23 @@ class NexusViewModel(
         }
     }
 
+    fun setSignatureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setSignatureEnabled(enabled)
+            _statusBanner.value = if (enabled) {
+                "Outgoing message signature enabled"
+            } else {
+                "Outgoing message signature disabled"
+            }
+        }
+    }
+
+    fun setSignatureText(text: String) {
+        viewModelScope.launch {
+            repository.setSignatureText(text)
+        }
+    }
+
     fun triggerTestNotification() {
         val posted = repository.triggerTestNotification()
         if (posted) {

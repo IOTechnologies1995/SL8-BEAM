@@ -33,8 +33,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
@@ -172,24 +174,8 @@ fun NexusScreen(
         mutableStateOf((existingEmailCfg?.imapPort ?: EmailPreset.GMAIL.imapPort).toString())
     }
 
-    var discordWebhook by remember(discordCfg) {
-        mutableStateOf(discordCfg?.primarySecretOrUrl.orEmpty())
-    }
-    var discordBotToken by remember(discordCfg) {
-        mutableStateOf(discordCfg?.secondarySecret.orEmpty())
-    }
-    var discordChannelId by remember(discordCfg) {
-        mutableStateOf(discordCfg?.targetChannelId.orEmpty())
-    }
-
-    var messengerHandle by remember(messengerCfg) {
-        mutableStateOf(messengerCfg?.secondarySecret.orEmpty())
-    }
-    var messengerPageToken by remember(messengerCfg) {
-        mutableStateOf(messengerCfg?.primarySecretOrUrl.orEmpty())
-    }
-    var messengerPsid by remember(messengerCfg) {
-        mutableStateOf(messengerCfg?.targetChannelId.orEmpty())
+    var signatureDraft by remember(uiState.customization.signatureText) {
+        mutableStateOf(uiState.customization.signatureText)
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -289,9 +275,9 @@ fun NexusScreen(
                                     )
                                     Text(
                                         text = if (activeSection == "CUSTOMIZER") {
-                                            "Color Themes • Channel Wallpapers • Geometry • Tones • Alerts"
+                                            "Color Themes • Wallpapers • Signatures • Tones • Alerts"
                                         } else {
-                                            "Default SMS Role • RCS Handoff • Email SMTP/IMAP • Discord • Messenger"
+                                            "Default SMS Role • Group MMS • RCS • Email SMTP/IMAP"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = accentSoft
@@ -669,6 +655,114 @@ fun NexusScreen(
                                 onDimChanged = viewModel::setChannelWallpaperDim,
                                 onReset = viewModel::resetChannelWallpaper
                             )
+                        }
+                    }
+
+                    // Outgoing Message Signature
+                    item {
+                        val cfg = uiState.customization
+                        val signaturePresets = listOf(
+                            "Sent via BEAM",
+                            "— BEAM",
+                            "// Sent via BEAM",
+                            "Transmitted via BEAM"
+                        )
+                        BridgeSectionCard(
+                            title = "MESSAGE SIGNATURE",
+                            icon = Icons.Filled.Draw,
+                            accent = accentPrimary,
+                            statusText = if (cfg.signatureEnabled && cfg.signatureText.isNotBlank()) {
+                                "Active: \"${cfg.signatureText.trim()}\""
+                            } else {
+                                "Disabled — toggle on to append a signature to outgoing messages"
+                            },
+                            isOnline = cfg.signatureEnabled && cfg.signatureText.isNotBlank()
+                        ) {
+                            CyberSurfaceCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = surf,
+                                borderColor = outline
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Auto-Append Signature",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = onSurf
+                                        )
+                                        Text(
+                                            text = "Automatically adds your signature line to outgoing SMS, MMS, RCS & Email messages",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = muted
+                                        )
+                                    }
+                                    Switch(
+                                        checked = cfg.signatureEnabled,
+                                        onCheckedChange = viewModel::setSignatureEnabled,
+                                        modifier = Modifier.testTag("customizer_signature_switch"),
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                            checkedTrackColor = accentPrimary
+                                        )
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = signatureDraft,
+                                onValueChange = { updated ->
+                                    signatureDraft = updated
+                                    viewModel.setSignatureText(updated)
+                                },
+                                label = { Text("Signature Text") },
+                                placeholder = { Text("Sent via BEAM") },
+                                singleLine = true,
+                                colors = beamFieldColors(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("customizer_signature_input")
+                            )
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                signaturePresets.forEach { preset ->
+                                    val selected = signatureDraft.trim() == preset
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
+                                            signatureDraft = preset
+                                            viewModel.setSignatureText(preset)
+                                            if (!cfg.signatureEnabled) {
+                                                viewModel.setSignatureEnabled(true)
+                                            }
+                                        },
+                                        shape = chipShape,
+                                        label = {
+                                            Text(preset, style = MaterialTheme.typography.labelSmall)
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = elevated,
+                                            labelColor = onSurf,
+                                            selectedContainerColor = accentContainer,
+                                            selectedLabelColor = accentPrimary
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = outline,
+                                            selectedBorderColor = accentPrimary
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1306,159 +1400,94 @@ fun NexusScreen(
                         }
                     }
 
-                    // 3. Discord Bridge
+                    // 3. Discord Bridge (Stubbed)
                     item {
                         BridgeSectionCard(
                             title = "DISCORD BRIDGE",
                             icon = Icons.Filled.Hub,
                             accent = ProtocolDiscordColor,
-                            statusText = discordCfg?.lastStatusText ?: "Not configured",
-                            isOnline = discordCfg?.isEnabled == true
+                            statusText = "Feature not implemented yet",
+                            isOnline = false
                         ) {
-                            OutlinedTextField(
-                                value = discordWebhook,
-                                onValueChange = { discordWebhook = it },
-                                label = { Text("Discord Webhook URL") },
-                                placeholder = { Text("https://discord.com/api/webhooks/...") },
-                                singleLine = true,
-                                colors = beamFieldColors(),
+                            CyberSurfaceCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("nexus_discord_webhook_input")
-                            )
-                            OutlinedTextField(
-                                value = discordBotToken,
-                                onValueChange = { discordBotToken = it },
-                                label = { Text("Discord Bot Token (Optional, for history sync)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                colors = beamFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = discordChannelId,
-                                onValueChange = { discordChannelId = it },
-                                label = { Text("Default Channel ID (Optional)") },
-                                singleLine = true,
-                                colors = beamFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .testTag("discord_not_implemented_card"),
+                                containerColor = surf,
+                                borderColor = outline
                             ) {
-                                Button(
-                                    onClick = {
-                                        viewModel.saveAndVerifyDiscord(discordWebhook, discordBotToken, discordChannelId)
-                                    },
-                                    enabled = !uiState.isVerifyingDiscord,
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("verify_discord_button"),
-                                    shape = chipShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accentPrimary,
-                                        contentColor = VoidBlack
-                                    )
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    if (uiState.isVerifyingDiscord) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VoidBlack)
-                                    } else {
-                                        Text("VERIFY & LINK DISCORD")
-                                    }
-                                }
-                                if (discordCfg?.isEnabled == true) {
-                                    OutlinedButton(
-                                        onClick = { viewModel.disconnect(ChannelType.DISCORD) },
-                                        shape = chipShape,
-                                        border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.55f))
-                                    ) {
-                                        Text("OFF", color = ErrorCrimson)
+                                    Icon(
+                                        imageVector = Icons.Filled.Info,
+                                        contentDescription = null,
+                                        tint = ProtocolDiscordColor,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Feature not implemented yet",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = onSurf,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Direct Discord sign-in and messaging integration is currently unavailable in BEAM.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = muted
+                                        )
                                     }
                                 }
                             }
                         }
                     }
 
-                    // 4. Facebook Messenger Bridge
+                    // 4. Facebook Messenger Bridge (Stubbed)
                     item {
                         BridgeSectionCard(
                             title = "FACEBOOK MESSENGER BRIDGE",
                             icon = Icons.AutoMirrored.Filled.Message,
                             accent = ProtocolMessengerColor,
-                            statusText = messengerCfg?.lastStatusText ?: "Not configured",
-                            isOnline = messengerCfg?.isEnabled == true
+                            statusText = "Feature not implemented yet",
+                            isOnline = false
                         ) {
-                            OutlinedTextField(
-                                value = messengerHandle,
-                                onValueChange = { messengerHandle = it },
-                                label = { Text("Default m.me Username (Instant Deep Link)") },
-                                placeholder = { Text("e.g., your.page.or.handle") },
-                                singleLine = true,
-                                colors = beamFieldColors(),
+                            CyberSurfaceCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("nexus_messenger_handle_input")
-                            )
-                            OutlinedTextField(
-                                value = messengerPageToken,
-                                onValueChange = { messengerPageToken = it },
-                                label = { Text("Meta Page Access Token (Graph API)") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                colors = beamFieldColors(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("nexus_messenger_token_input")
-                            )
-                            OutlinedTextField(
-                                value = messengerPsid,
-                                onValueChange = { messengerPsid = it },
-                                label = { Text("Default Recipient PSID (Optional)") },
-                                singleLine = true,
-                                colors = beamFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .testTag("messenger_not_implemented_card"),
+                                containerColor = surf,
+                                borderColor = outline
                             ) {
-                                Button(
-                                    onClick = {
-                                        viewModel.saveAndVerifyMessenger(messengerPageToken, messengerPsid, messengerHandle)
-                                    },
-                                    enabled = !uiState.isVerifyingMessenger,
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("verify_messenger_button"),
-                                    shape = chipShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accentPrimary,
-                                        contentColor = VoidBlack
-                                    )
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    if (uiState.isVerifyingMessenger) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VoidBlack)
-                                    } else {
-                                        Text("LINK MESSENGER")
-                                    }
-                                }
-                                if (messengerCfg?.isEnabled == true) {
-                                    if (messengerCfg.primarySecretOrUrl.isNotBlank()) {
-                                        OutlinedButton(
-                                            onClick = viewModel::syncMessengerInbox,
-                                            shape = chipShape,
-                                            border = BorderStroke(1.dp, accentSoft.copy(alpha = 0.6f))
-                                        ) {
-                                            Text("SYNC", color = accentSoft)
-                                        }
-                                    }
-                                    OutlinedButton(
-                                        onClick = { viewModel.disconnect(ChannelType.MESSENGER) },
-                                        shape = chipShape,
-                                        border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.55f))
-                                    ) {
-                                        Text("OFF", color = ErrorCrimson)
+                                    Icon(
+                                        imageVector = Icons.Filled.Info,
+                                        contentDescription = null,
+                                        tint = ProtocolMessengerColor,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Feature not implemented yet",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = onSurf,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Direct Facebook Messenger sign-in and messaging integration is currently unavailable in BEAM.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = muted
+                                        )
                                     }
                                 }
                             }
@@ -1591,7 +1620,7 @@ private fun LiveCustomizerPreviewCard(custom: BeamCustomizationConfig) {
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Copy that 🚀 — transmitting on ${custom.toneStyle.label}.",
+                    text = custom.applySignature("Copy that 🚀 — transmitting on ${custom.toneStyle.label}."),
                     style = MaterialTheme.typography.bodySmall,
                     color = onSurf
                 )

@@ -284,6 +284,13 @@ enum class BeamNotificationStyle(val label: String, val description: String) {
     STEALTH_PRIVATE("Stealth Private", "Hides sender & payload text on banners")
 }
 
+@Serializable
+data class MessageReaction(
+    val emoji: String,
+    val reactorName: String = "You",
+    val isFromMe: Boolean = true
+)
+
 data class BeamCustomizationConfig(
     val colorTheme: BeamColorTheme = BeamColorTheme.OBSIDIAN_CYBER,
     val accentPreset: BeamAccentPreset = BeamAccentPreset.ELECTRIC_CYAN,
@@ -296,10 +303,20 @@ data class BeamCustomizationConfig(
     val notificationQuickReplyEnabled: Boolean = true,
     val notificationRingtoneUri: String? = null,
     val notificationRingtoneTitle: String = "BEAM Synth Chimes",
-    val channelWallpapers: Map<ChannelType, ChannelWallpaperConfig> = emptyMap()
+    val channelWallpapers: Map<ChannelType, ChannelWallpaperConfig> = emptyMap(),
+    val signatureEnabled: Boolean = false,
+    val signatureText: String = "Sent via BEAM"
 ) {
     fun wallpaperFor(channel: ChannelType): ChannelWallpaperConfig =
         channelWallpapers[channel] ?: ChannelWallpaperConfig()
+
+    fun applySignature(rawBody: String): String {
+        val trimmed = rawBody.trim()
+        val sig = signatureText.trim()
+        if (!signatureEnabled || sig.isEmpty() || trimmed.isEmpty()) return trimmed
+        if (trimmed.endsWith(sig)) return trimmed
+        return "$trimmed\n$sig"
+    }
 }
 
 

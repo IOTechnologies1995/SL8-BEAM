@@ -51,6 +51,8 @@ class BeamPreferences(private val context: Context) {
         val NOTIFICATION_RINGTONE_URI = stringPreferencesKey("custom_notification_ringtone_uri")
         val NOTIFICATION_RINGTONE_TITLE = stringPreferencesKey("custom_notification_ringtone_title")
         val CHANNEL_WALLPAPERS_JSON = stringPreferencesKey("custom_channel_wallpapers_json")
+        val SIGNATURE_ENABLED = booleanPreferencesKey("custom_signature_enabled")
+        val SIGNATURE_TEXT = stringPreferencesKey("custom_signature_text")
     }
 
     val onboardingDismissed: Flow<Boolean> = context.beamDataStore.data.map { prefs ->
@@ -100,7 +102,9 @@ class BeamPreferences(private val context: Context) {
             notificationRingtoneTitle = prefs[Keys.NOTIFICATION_RINGTONE_TITLE]
                 ?.takeIf { it.isNotBlank() }
                 ?: "BEAM Synth Chimes",
-            channelWallpapers = wallpapers
+            channelWallpapers = wallpapers,
+            signatureEnabled = prefs[Keys.SIGNATURE_ENABLED] ?: false,
+            signatureText = prefs[Keys.SIGNATURE_TEXT]?.takeIf { it.isNotBlank() } ?: "Sent via BEAM"
         )
     }
 
@@ -215,6 +219,18 @@ class BeamPreferences(private val context: Context) {
             val current = decodeWallpapers(prefs[Keys.CHANNEL_WALLPAPERS_JSON]).toMutableMap()
             current.remove(channel)
             prefs[Keys.CHANNEL_WALLPAPERS_JSON] = encodeWallpapers(current)
+        }
+    }
+
+    suspend fun setSignatureEnabled(enabled: Boolean) {
+        context.beamDataStore.edit { prefs ->
+            prefs[Keys.SIGNATURE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSignatureText(text: String) {
+        context.beamDataStore.edit { prefs ->
+            prefs[Keys.SIGNATURE_TEXT] = text.trim().ifBlank { "Sent via BEAM" }
         }
     }
 }

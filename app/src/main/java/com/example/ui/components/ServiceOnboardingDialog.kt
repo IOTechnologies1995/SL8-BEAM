@@ -147,7 +147,7 @@ fun ServiceOnboardingDialog(
                 when (step) {
                     0 -> {
                         Text(
-                            text = "Activate your unified communication bridges. BEAM operates as your full Default SMS/MMS/RCS handler plus Email, Discord, and Messenger.",
+                            text = "Activate your unified communication bridges. BEAM operates as your Default SMS/MMS/RCS handler (including Group MMS & media) plus Email.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TitaniumWhite
                         )
@@ -173,15 +173,15 @@ fun ServiceOnboardingDialog(
                             icon = Icons.Filled.Hub,
                             accent = ProtocolDiscordColor,
                             title = "Discord Bridge",
-                            subtitle = if (discordLinked) "Discord linked" else "Paste Webhook URL or Bot Token",
-                            active = discordLinked
+                            subtitle = "Feature not implemented yet",
+                            active = false
                         )
                         StatusSummaryRow(
                             icon = Icons.AutoMirrored.Filled.Message,
                             accent = ProtocolMessengerColor,
                             title = "Facebook Messenger",
-                            subtitle = if (messengerLinked) "Messenger active" else "Configure Meta Page Token or m.me handle",
-                            active = messengerLinked
+                            subtitle = "Feature not implemented yet",
+                            active = false
                         )
                     }
 
@@ -343,47 +343,24 @@ fun ServiceOnboardingDialog(
 
                     3 -> {
                         Text(
-                            text = "Quick-link Discord (Channel -> Integrations -> Webhooks) or set your Messenger handle. Full Bot/Meta API controls live in Nexus.",
+                            text = "Additional social messaging integrations are planned for a future update.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TitaniumWhite
                         )
-                        OutlinedTextField(
-                            value = webhookInput,
-                            onValueChange = { webhookInput = it },
-                            label = { Text("Discord Webhook URL") },
-                            placeholder = { Text("https://discord.com/api/webhooks/...") },
-                            singleLine = true,
-                            colors = beamFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
+                        StatusSummaryRow(
+                            icon = Icons.Filled.Hub,
+                            accent = ProtocolDiscordColor,
+                            title = "Discord",
+                            subtitle = "Feature not implemented yet",
+                            active = false
                         )
-                        Button(
-                            onClick = { onQuickLinkDiscord(webhookInput) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = CutCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CyanDeepContainer,
-                                contentColor = CyanPulse
-                            )
-                        ) {
-                            Text("VERIFY DISCORD WEBHOOK")
-                        }
-                        OutlinedTextField(
-                            value = messengerHandleInput,
-                            onValueChange = { messengerHandleInput = it },
-                            label = { Text("Messenger m.me Handle (optional)") },
-                            placeholder = { Text("e.g., alex.mercer") },
-                            singleLine = true,
-                            colors = beamFieldColors(),
-                            modifier = Modifier.fillMaxWidth()
+                        StatusSummaryRow(
+                            icon = Icons.AutoMirrored.Filled.Message,
+                            accent = ProtocolMessengerColor,
+                            title = "Facebook Messenger",
+                            subtitle = "Feature not implemented yet",
+                            active = false
                         )
-                        OutlinedButton(
-                            onClick = { onQuickLinkMessenger(messengerHandleInput) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = CutCornerShape(6.dp),
-                            border = BorderStroke(1.dp, SteelHairline)
-                        ) {
-                            Text("SAVE MESSENGER HANDLE", color = PureWhite)
-                        }
                         TextButton(
                             onClick = {
                                 onDismiss()
@@ -391,7 +368,7 @@ fun ServiceOnboardingDialog(
                             },
                             modifier = Modifier.align(Alignment.CenterHorizontally)
                         ) {
-                            Text("Open Full Nexus Bridge Console ->", color = CyanPulse)
+                            Text("Open Nexus & Customizer Console ->", color = CyanPulse)
                         }
                     }
                 }

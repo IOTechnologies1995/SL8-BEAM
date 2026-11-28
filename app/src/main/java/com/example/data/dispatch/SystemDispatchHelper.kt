@@ -404,7 +404,7 @@ object SystemDispatchHelper {
             FileOutputStream(destFile).use { output ->
                 val buffer = ByteArray(8192)
                 var total = 0L
-                val maxBytes = 20L * 1024L * 1024L
+                val maxBytes = if (mimeType.startsWith("video/")) 80L * 1024L * 1024L else 25L * 1024L * 1024L
                 while (true) {
                     val read = input.read(buffer)
                     if (read <= 0) break
@@ -535,5 +535,53 @@ object SystemDispatchHelper {
                 } else null
             }
         }.getOrNull()
+    }
+
+    fun copyToClipboard(context: Context, label: String, text: String): Boolean = runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return false
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        true
+    }.getOrDefault(false)
+
+    fun openDialer(context: Context, phoneNumber: String): Result<Unit> = runCatching {
+        val clean = phoneNumber.trim()
+        require(clean.isNotBlank()) { "No phone number available to dial." }
+        val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", clean, null)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    fun openOrCreateSystemContact(context: Context, displayName: String, address: String): Result<Unit> = runCatching {
+        val cleanAddr = address.trim()
+        require(cleanAddr.isNotBlank()) { "No phone number or email address available." }
+        val scheme = if (cleanAddr.contains("@")) "mailto" else "tel"
+        val showOrCreate = Intent(
+            ContactsContract.Intents.SHOW_OR_CREATE_CONTACT,
+            Uri.fromParts(scheme, cleanAddr, null)
+        ).apply {
+            if (displayName.isNotBlank() && displayName != cleanAddr) {
+                putExtra(ContactsContract.Intents.Insert.NAME, displayName)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (showOrCreate.resolveActivity(context.packageManager) != null) {
+            context.startActivity(showOrCreate)
+        } else {
+            val insertIntent = Intent(Intent.ACTION_INSERT_OR_EDIT).apply {
+                type = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+                if (displayName.isNotBlank() && displayName != cleanAddr) {
+                    putExtra(ContactsContract.Intents.Insert.NAME, displayName)
+                }
+                if (cleanAddr.contains("@")) {
+                    putExtra(ContactsContract.Intents.Insert.EMAIL, cleanAddr)
+                } else {
+                    putExtra(ContactsContract.Intents.Insert.PHONE, cleanAddr)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(insertIntent)
+        }
     }
 }

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/beam_icon_foreground"
+        android:drawable="@drawable/beam_logo_icon_1795894847206"
         android:gravity="center" />
 </layer-list>
