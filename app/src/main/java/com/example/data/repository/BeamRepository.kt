@@ -8,7 +8,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.audio.BeamSoundPlayer
 import com.example.data.dispatch.BeamPermissionStatus
+import com.example.data.dispatch.CustomToneHelper
 import com.example.data.dispatch.DirectSmsDispatcher
+import com.example.data.dispatch.DiscoveredAudioApp
+import com.example.data.dispatch.ImportedTone
 import com.example.data.dispatch.PermissionHelper
 import com.example.data.dispatch.SystemDispatchHelper
 import com.example.data.local.BeamDatabase
@@ -174,6 +177,32 @@ class BeamRepository(
         BeamNotificationHelper.ensureChannel(appContext)
         preferences.setNotificationRingtone(uri, title)
     }
+
+    suspend fun importCustomNotificationTone(
+        sourceUri: Uri,
+        preferredTitle: String? = null
+    ): Result<ImportedTone> {
+        val imported = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            CustomToneHelper.importAudioToneFromUri(appContext, sourceUri, preferredTitle)
+        }
+        return imported.onSuccess { tone ->
+            setNotificationRingtone(tone.uriString, tone.title)
+        }
+    }
+
+    fun previewCustomNotificationTone(uriString: String?): Result<Unit> =
+        CustomToneHelper.previewTone(appContext, uriString)
+
+    fun stopCustomTonePreview() = CustomToneHelper.stopPreview()
+
+    suspend fun setSknPackageName(packageName: String?) =
+        preferences.setSknPackageName(packageName)
+
+    fun discoverAudioPickerApps(savedSknPackage: String? = null): List<DiscoveredAudioApp> =
+        CustomToneHelper.discoverAudioPickerApps(appContext, savedSknPackage)
+
+    fun buildSknLaunchIntent(packageName: String): Intent? =
+        CustomToneHelper.buildPackageLaunchIntent(appContext, packageName)
 
     suspend fun setSignatureEnabled(enabled: Boolean) =
         preferences.setSignatureEnabled(enabled)

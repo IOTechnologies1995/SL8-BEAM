@@ -36,6 +36,17 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="audio/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PICK" />
+            <data android:mimeType="audio/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.RINGTONE_PICKER" />
+        </intent>
         <package android:name="com.google.android.apps.messaging" />
         <package android:name="com.discord" />
         <package android:name="com.facebook.orca" />
@@ -89,6 +100,36 @@
                 <data android:scheme="mailto" />
             </intent-filter>
         </activity>
+
+        <!-- Direct tone handoff target for Share audio/* (e.g., from SKN or Files) and direct SKN intent -->
+        <activity-alias
+            android:name=".SetBeamToneAlias"
+            android:exported="true"
+            android:label="@string/action_set_beam_tone"
+            android:targetActivity=".MainActivity">
+            <intent-filter android:label="@string/action_set_beam_tone">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/action_set_beam_tone">
+                <action android:name="com.beam.action.SET_NOTIFICATION_TONE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/action_set_beam_tone">
+                <action android:name="com.beam.action.SET_NOTIFICATION_TONE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter android:label="@string/action_set_beam_tone">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="set-tone"
+                    android:scheme="beam" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Default SMS App: Incoming SMS Deliver Receiver -->
         <receiver

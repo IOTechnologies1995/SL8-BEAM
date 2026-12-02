@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.dispatch.CustomToneHelper
 import com.example.data.dispatch.PermissionHelper
 import com.example.data.local.BeamJson
 import com.example.model.BeamAccentPreset
@@ -97,7 +98,9 @@ import com.example.model.EmailPreset
 import com.example.ui.components.BeamHudBackground
 import com.example.ui.components.ChannelWallpaperCustomizerContent
 import com.example.ui.components.CyberSurfaceCard
+import com.example.ui.components.NotificationAlertAudioCard
 import com.example.ui.components.ProtocolBadge
+import com.example.ui.components.SknToneBridgeDialog
 import com.example.ui.components.beamFieldColors
 import com.example.ui.theme.CoolGrey
 import com.example.ui.theme.ErrorCrimson
@@ -184,6 +187,8 @@ fun NexusScreen(
 
     val context = LocalContext.current
 
+    var showSknBridgeDialog by rememberSaveable { mutableStateOf(false) }
+
     val defaultSmsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -204,6 +209,31 @@ fun NexusScreen(
                     RingtoneManager.getRingtone(context, pickedUri)?.getTitle(context)
                 }.getOrNull().orEmpty().ifBlank { "Custom System Tone" }
                 viewModel.setNotificationRingtone(pickedUri.toString(), title)
+            }
+        }
+    }
+
+    val storageAudioToneLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            viewModel.importNotificationToneFromUri(pickedUri, "Device Storage")
+        }
+    }
+
+    val externalAudioAppLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            val pickedUri = data?.let {
+                IntentCompat.getParcelableExtra(it, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+                    ?: it.data
+                    ?: it.clipData?.takeIf { clip -> clip.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            if (pickedUri != null) {
+                showSknBridgeDialog = false
+                viewModel.importNotificationToneFromUri(pickedUri, "SKN / Audio App")
             }
         }
     }
@@ -952,71 +982,42 @@ fun NexusScreen(
                                 }
                             }
 
-                            CyberSurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                containerColor = surf,
-                                borderColor = outline
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Notification Alert Audio",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = onSurf
-                                    )
-                                    Text(
-                                        text = if (cfg.notificationRingtoneUri.isNullOrBlank()) {
-                                            "Active: BEAM Synth Chimes (${cfg.toneStyle.label})"
-                                        } else {
-                                            "Active System Tone: ${cfg.notificationRingtoneTitle}"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = accentSoft
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
-                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Select BEAM Notification Tone")
-                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
-                                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                                                    cfg.notificationRingtoneUri?.let { existing ->
-                                                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(existing))
-                                                    }
-                                                }
-                                                ringtonePickerLauncher.launch(pickerIntent)
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("customizer_pick_system_tone_button"),
-                                            shape = chipShape,
-                                            border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.6f))
-                                        ) {
-                                            Text("PICK SYSTEM TONE", color = accentPrimary, style = MaterialTheme.typography.labelSmall)
-                                        }
-                                        if (!cfg.notificationRingtoneUri.isNullOrBlank()) {
-                                            OutlinedButton(
-                                                onClick = { viewModel.setNotificationRingtone(null, "BEAM Synth Chimes") },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("customizer_reset_synth_tone_button"),
-                                                shape = chipShape,
-                                                border = BorderStroke(1.dp, TealSignal.copy(alpha = 0.6f))
-                                            ) {
-                                                Text("USE BEAM SYNTH", color = TealSignal, style = MaterialTheme.typography.labelSmall)
-                                            }
+                            NotificationAlertAudioCard(
+                                customization = cfg,
+                                isImportingTone = uiState.isImportingTone,
+                                hasSknDetected = uiState.discoveredAudioApps.any { it.isSknMatch },
+                                onPickFromStorage = {
+                                    runCatching {
+                                        storageAudioToneLauncher.launch(arrayOf("audio/*"))
+                                    }.onFailure {
+                                        viewModel.postStatusBanner("No document picker available for audio files")
+                                    }
+                                },
+                                onPickSystemTone = {
+                                    val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Select BEAM Notification Tone")
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                        cfg.notificationRingtoneUri?.let { existing ->
+                                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(existing))
                                         }
                                     }
+                                    runCatching {
+                                        ringtonePickerLauncher.launch(pickerIntent)
+                                    }.onFailure {
+                                        viewModel.postStatusBanner("System ringtone picker unavailable on this device")
+                                    }
+                                },
+                                onOpenSknBridge = {
+                                    viewModel.refreshAudioPickerApps()
+                                    showSknBridgeDialog = true
+                                },
+                                onPreviewTone = viewModel::previewActiveCustomTone,
+                                onResetToSynth = {
+                                    viewModel.setNotificationRingtone(null, "BEAM Synth Chimes")
                                 }
-                            }
+                            )
 
                             CyberSurfaceCard(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1556,6 +1557,60 @@ fun NexusScreen(
                 }
             }
         }
+    }
+
+    if (showSknBridgeDialog) {
+        SknToneBridgeDialog(
+            savedSknPackage = uiState.customization.sknPackageName,
+            discoveredApps = uiState.discoveredAudioApps,
+            onDismiss = { showSknBridgeDialog = false },
+            onRefreshApps = { viewModel.refreshAudioPickerApps() },
+            onLaunchDirectAppPicker = { app ->
+                runCatching {
+                    externalAudioAppLauncher.launch(CustomToneHelper.buildDirectAppPickerIntent(app))
+                }.onFailure {
+                    viewModel.postStatusBanner("Could not open audio picker in ${app.label}")
+                }
+            },
+            onLaunchAudioChooser = {
+                runCatching {
+                    externalAudioAppLauncher.launch(CustomToneHelper.buildAudioAppChooserIntent())
+                }.onFailure {
+                    viewModel.postStatusBanner("No audio picker app available on this device")
+                }
+            },
+            onSaveSknPackage = { pkg ->
+                viewModel.setSknPackageName(pkg)
+            },
+            onLaunchSavedSknApp = { pkg ->
+                val cleanPkg = pkg.trim()
+                if (cleanPkg.isNotEmpty()) {
+                    viewModel.setSknPackageName(cleanPkg)
+                    val directPicker = CustomToneHelper.buildPackageAudioPickerIntent(cleanPkg)
+                    val launchedPicker = runCatching {
+                        externalAudioAppLauncher.launch(directPicker)
+                        true
+                    }.getOrDefault(false)
+                    if (!launchedPicker) {
+                        val launchIntent = viewModel.buildSknLaunchIntent(cleanPkg)
+                        if (launchIntent != null) {
+                            runCatching {
+                                context.startActivity(launchIntent)
+                                showSknBridgeDialog = false
+                                viewModel.postStatusBanner("Opened SKN — tap Share on any audio clip and choose \"Set as BEAM Tone\"")
+                            }.onFailure {
+                                viewModel.postStatusBanner("Could not open package $cleanPkg")
+                            }
+                        } else {
+                            viewModel.postStatusBanner("App \"$cleanPkg\" not found or hidden. Open SKN and Share any sound to \"Set as BEAM Tone\".")
+                        }
+                    }
+                }
+            },
+            onCopyDirectIntentSpec = {
+                viewModel.copySknIntegrationSpec()
+            }
+        )
     }
 }
 

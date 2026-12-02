@@ -820,4 +820,83 @@ class ExampleRobolectricTest {
       assertTrue(repo.copyTextToClipboard("BEAM", "Copied message body"))
     }
   }
+
+  @Test
+  fun `custom notification tone imports from device storage and persists active channel`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val repo = app.container.repository
+
+    val audioFile = File(app.cacheDir, "my_cyber_alert.mp3").apply {
+      // Minimal valid-looking ID3 header + frame payload bytes
+      writeBytes(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 10, 0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00))
+    }
+
+    runBlocking {
+      val imported = repo.importCustomNotificationTone(Uri.fromFile(audioFile)).getOrThrow()
+      assertEquals("my cyber alert", imported.title)
+      assertTrue(imported.uriString.isNotBlank())
+
+      val cfg = repo.customizationConfig.first()
+      assertEquals(imported.uriString, cfg.notificationRingtoneUri)
+      assertEquals("my cyber alert", cfg.notificationRingtoneTitle)
+      assertEquals(imported.uriString, BeamNotificationHelper.customRingtoneUri)
+      assertFalse(BeamNotificationHelper.shouldPlaySynthOnIncomingNotification())
+
+      // Resetting back to BEAM Synth restores synth playback
+      repo.setNotificationRingtone(null, "BEAM Synth Chimes")
+      val resetCfg = repo.customizationConfig.first()
+      assertNull(resetCfg.notificationRingtoneUri)
+      assertTrue(BeamNotificationHelper.shouldPlaySynthOnIncomingNotification())
+    }
+  }
+
+  @Test
+  fun `skn tone intents extract audio stream and skn package link persists cleanly`() {
+    val app = ApplicationProvider.getApplicationContext<BeamApplication>()
+    val repo = app.container.repository
+    val sampleUri = Uri.parse("content://com.example.skn.fileprovider/tones/pulse_chime.ogg")
+
+    // 1. Direct SKN custom action intent
+    val directSknIntent = Intent(com.example.data.dispatch.CustomToneHelper.ACTION_SET_NOTIFICATION_TONE).apply {
+      type = "audio/ogg"
+      putExtra(Intent.EXTRA_STREAM, sampleUri)
+      putExtra(com.example.data.dispatch.CustomToneHelper.EXTRA_TONE_TITLE, "SKN Pulse Chime")
+      putExtra(com.example.data.dispatch.CustomToneHelper.EXTRA_SOURCE_APP, "SKN")
+    }
+    val parsedDirect = com.example.data.dispatch.CustomToneHelper.extractIncomingToneIntent(directSknIntent)
+    assertNotNull(parsedDirect)
+    assertEquals(sampleUri, parsedDirect!!.uri)
+    assertEquals("SKN Pulse Chime", parsedDirect.title)
+    assertEquals("SKN", parsedDirect.sourceLabel)
+
+    // 2. Standard Android Share (ACTION_SEND audio/*) from SKN
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+      type = "audio/mpeg"
+      putExtra(Intent.EXTRA_STREAM, sampleUri)
+      putExtra(Intent.EXTRA_SUBJECT, "SKN Neon Ping")
+    }
+    val parsedShare = com.example.data.dispatch.CustomToneHelper.extractIncomingToneIntent(shareIntent)
+    assertNotNull(parsedShare)
+    assertEquals(sampleUri, parsedShare!!.uri)
+    assertEquals("SKN Neon Ping", parsedShare.title)
+
+    // 3. Deep-link beam://set-tone
+    val deepLinkIntent = Intent(
+      Intent.ACTION_VIEW,
+      Uri.parse("beam://set-tone?uri=${Uri.encode(sampleUri.toString())}&title=SKN+Deep+Ping&source=SKN")
+    )
+    val parsedDeepLink = com.example.data.dispatch.CustomToneHelper.extractIncomingToneIntent(deepLinkIntent)
+    assertNotNull(parsedDeepLink)
+    assertEquals(sampleUri, parsedDeepLink!!.uri)
+    assertEquals("SKN Deep Ping", parsedDeepLink.title)
+    assertEquals("SKN", parsedDeepLink.sourceLabel)
+
+    // 4. SKN package persistence in DataStore
+    runBlocking {
+      repo.setSknPackageName("com.example.skn")
+      assertEquals("com.example.skn", repo.customizationConfig.first().sknPackageName)
+      repo.setSknPackageName(null)
+      assertNull(repo.customizationConfig.first().sknPackageName)
+    }
+  }
 }

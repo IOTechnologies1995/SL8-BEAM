@@ -99,9 +99,19 @@ object BeamNotificationHelper {
             manager.createNotificationChannel(incomingSynthChannel)
             manager.createNotificationChannel(stealthChannel)
 
+            // Prune stale custom-tone channels so Android notification settings stay clean
+            runCatching {
+                manager.notificationChannels
+                    .filter { it.id.startsWith("beam_incoming_tone_") && it.id != activeCustomChannelId }
+                    .forEach { oldChannel -> manager.deleteNotificationChannel(oldChannel.id) }
+            }
+
             if (!ringtoneUriString.isNullOrBlank()) {
                 val parsedUri = runCatching { Uri.parse(ringtoneUriString) }.getOrNull()
                 if (parsedUri != null) {
+                    if (parsedUri.authority == "${context.packageName}.fileprovider") {
+                        com.example.data.dispatch.CustomToneHelper.grantSystemUiReadPermission(context, parsedUri)
+                    }
                     val audioAttrs = AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -111,7 +121,7 @@ object BeamNotificationHelper {
                         "Incoming Messages (Custom Tone)",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        description = "Incoming notifications using your custom system ringtone"
+                        description = "Incoming notifications using your custom audio tone"
                         enableVibration(vibrateEnabled)
                         setSound(parsedUri, audioAttrs)
                     }

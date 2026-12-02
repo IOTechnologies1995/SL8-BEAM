@@ -303,6 +303,7 @@ data class BeamCustomizationConfig(
     val notificationQuickReplyEnabled: Boolean = true,
     val notificationRingtoneUri: String? = null,
     val notificationRingtoneTitle: String = "BEAM Synth Chimes",
+    val sknPackageName: String? = null,
     val channelWallpapers: Map<ChannelType, ChannelWallpaperConfig> = emptyMap(),
     val signatureEnabled: Boolean = false,
     val signatureText: String = "Sent via BEAM"

@@ -50,6 +50,7 @@ class BeamPreferences(private val context: Context) {
         val NOTIFICATION_QUICK_REPLY = booleanPreferencesKey("custom_notification_quick_reply")
         val NOTIFICATION_RINGTONE_URI = stringPreferencesKey("custom_notification_ringtone_uri")
         val NOTIFICATION_RINGTONE_TITLE = stringPreferencesKey("custom_notification_ringtone_title")
+        val SKN_PACKAGE_NAME = stringPreferencesKey("custom_skn_package_name")
         val CHANNEL_WALLPAPERS_JSON = stringPreferencesKey("custom_channel_wallpapers_json")
         val SIGNATURE_ENABLED = booleanPreferencesKey("custom_signature_enabled")
         val SIGNATURE_TEXT = stringPreferencesKey("custom_signature_text")
@@ -102,6 +103,7 @@ class BeamPreferences(private val context: Context) {
             notificationRingtoneTitle = prefs[Keys.NOTIFICATION_RINGTONE_TITLE]
                 ?.takeIf { it.isNotBlank() }
                 ?: "BEAM Synth Chimes",
+            sknPackageName = prefs[Keys.SKN_PACKAGE_NAME]?.takeIf { it.isNotBlank() },
             channelWallpapers = wallpapers,
             signatureEnabled = prefs[Keys.SIGNATURE_ENABLED] ?: false,
             signatureText = prefs[Keys.SIGNATURE_TEXT]?.takeIf { it.isNotBlank() } ?: "Sent via BEAM"
@@ -197,6 +199,17 @@ class BeamPreferences(private val context: Context) {
             } else {
                 prefs[Keys.NOTIFICATION_RINGTONE_URI] = uri
                 prefs[Keys.NOTIFICATION_RINGTONE_TITLE] = title.ifBlank { "Custom System Tone" }
+            }
+        }
+    }
+
+    suspend fun setSknPackageName(packageName: String?) {
+        context.beamDataStore.edit { prefs ->
+            val clean = packageName?.trim().orEmpty()
+            if (clean.isEmpty()) {
+                prefs.remove(Keys.SKN_PACKAGE_NAME)
+            } else {
+                prefs[Keys.SKN_PACKAGE_NAME] = clean
             }
         }
     }

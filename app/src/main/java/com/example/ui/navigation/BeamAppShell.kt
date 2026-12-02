@@ -83,7 +83,10 @@ private enum class TopDestination(
 fun BeamAppShell(
     repository: BeamRepository,
     initialConversationId: String? = null,
-    initialDraftBody: String? = null
+    initialDraftBody: String? = null,
+    openCustomizerNonce: Int = 0,
+    externalToneBanner: String? = null,
+    onConsumeExternalToneBanner: () -> Unit = {}
 ) {
     var activeTab by rememberSaveable { mutableStateOf("INBOX") }
     var nexusInitialSection by rememberSaveable { mutableStateOf("BRIDGES") }
@@ -105,6 +108,20 @@ fun BeamAppShell(
     val nexusViewModel: NexusViewModel = viewModel(
         factory = remember(repository) { NexusViewModel.Factory(repository) }
     )
+
+    LaunchedEffect(openCustomizerNonce) {
+        if (openCustomizerNonce > 0) {
+            selectedConversationId = null
+            nexusInitialSection = "CUSTOMIZER"
+            activeTab = TopDestination.NEXUS.name
+        }
+    }
+
+    LaunchedEffect(externalToneBanner) {
+        val msg = externalToneBanner ?: return@LaunchedEffect
+        nexusViewModel.postStatusBanner(msg)
+        onConsumeExternalToneBanner()
+    }
 
     val currentDest = TopDestination.valueOf(activeTab)
     val accentPrimary = MaterialTheme.colorScheme.primary

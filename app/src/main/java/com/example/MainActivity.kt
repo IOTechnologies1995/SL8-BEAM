@@ -9,10 +9,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.data.dispatch.CustomToneHelper
 import com.example.model.BeamCustomizationConfig
 import com.example.model.ChannelType
 import com.example.ui.navigation.BeamAppShell
@@ -24,6 +26,8 @@ class MainActivity : ComponentActivity() {
 
     private var deepLinkConversationId by mutableStateOf<String?>(null)
     private var deepLinkDraftBody by mutableStateOf<String?>(null)
+    private var openCustomizerNonce by mutableIntStateOf(0)
+    private var incomingToneBanner by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +56,10 @@ class MainActivity : ComponentActivity() {
                 BeamAppShell(
                     repository = app.container.repository,
                     initialConversationId = deepLinkConversationId,
-                    initialDraftBody = deepLinkDraftBody
+                    initialDraftBody = deepLinkDraftBody,
+                    openCustomizerNonce = openCustomizerNonce,
+                    externalToneBanner = incomingToneBanner,
+                    onConsumeExternalToneBanner = { incomingToneBanner = null }
                 )
             }
         }
@@ -66,6 +73,32 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+
+        val incomingTone = CustomToneHelper.extractIncomingToneIntent(intent)
+        if (incomingTone != null) {
+            val app = application as BeamApplication
+            lifecycleScope.launch {
+                val result = app.container.repository.importCustomNotificationTone(
+                    sourceUri = incomingTone.uri,
+                    preferredTitle = incomingTone.title
+                )
+                result.fold(
+                    onSuccess = { imported ->
+                        app.container.repository.previewCustomNotificationTone(imported.uriString)
+                        val fromTag = incomingTone.sourceLabel?.takeIf { it.isNotBlank() }?.let { " from $it" } ?: ""
+                        incomingToneBanner = "BEAM alert tone set$fromTag: ${imported.title}"
+                        openCustomizerNonce += 1
+                    },
+                    onFailure = { err ->
+                        app.container.repository.playErrorSound()
+                        incomingToneBanner = err.message ?: "Could not import custom audio tone"
+                        openCustomizerNonce += 1
+                    }
+                )
+            }
+            return
+        }
+
         val notifConvId = intent.getStringExtra(BeamNotificationHelper.EXTRA_CONVERSATION_ID)
         if (!notifConvId.isNullOrBlank()) {
             deepLinkConversationId = notifConvId

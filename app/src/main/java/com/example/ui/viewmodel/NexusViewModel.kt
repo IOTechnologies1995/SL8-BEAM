@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.dispatch.BeamPermissionStatus
+import com.example.data.dispatch.CustomToneHelper
+import com.example.data.dispatch.DiscoveredAudioApp
 import com.example.data.local.IntegrationConfigEntity
 import com.example.data.repository.BeamRepository
 import com.example.model.BeamAccentPreset
@@ -50,6 +52,8 @@ data class NexusUiState(
     val soundEffectsEnabled: Boolean = true,
     val routeRcsViaGoogleMessages: Boolean = false,
     val customization: BeamCustomizationConfig = BeamCustomizationConfig(),
+    val discoveredAudioApps: List<DiscoveredAudioApp> = emptyList(),
+    val isImportingTone: Boolean = false,
     val isVerifyingEmail: Boolean = false,
     val isVerifyingDiscord: Boolean = false,
     val isVerifyingMessenger: Boolean = false,
@@ -62,6 +66,8 @@ class NexusViewModel(
 
     private val _diagnostics = MutableStateFlow(repository.getCarrierRcsDiagnostics())
     private val _permissions = MutableStateFlow(repository.getPermissionStatus())
+    private val _discoveredAudioApps = MutableStateFlow(repository.discoverAudioPickerApps())
+    private val _importingTone = MutableStateFlow(false)
     private val _verifyingEmail = MutableStateFlow(false)
     private val _verifyingDiscord = MutableStateFlow(false)
     private val _verifyingMessenger = MutableStateFlow(false)
@@ -79,37 +85,49 @@ class NexusViewModel(
         _verifyingEmail,
         _verifyingDiscord,
         _verifyingMessenger,
+        _importingTone,
         _statusBanner
     ) { values ->
-        QuadBusy(
+        BusyState(
             email = values[0] as Boolean,
             discord = values[1] as Boolean,
             messenger = values[2] as Boolean,
-            banner = values[3] as String?
+            importingTone = values[3] as Boolean,
+            banner = values[4] as String?
         )
     }
 
-    private data class QuadBusy(
+    private data class BusyState(
         val email: Boolean,
         val discord: Boolean,
         val messenger: Boolean,
+        val importingTone: Boolean,
         val banner: String?
     )
+
+    private val systemState = combine(
+        _diagnostics,
+        _permissions,
+        _discoveredAudioApps
+    ) { diag, perm, audioApps ->
+        Triple(diag, perm, audioApps)
+    }
 
     val uiState: StateFlow<NexusUiState> = combine(
         repository.observeIntegrationConfigs(),
         prefFlags,
-        _diagnostics,
-        _permissions,
+        systemState,
         busyFlags
-    ) { configs, prefs, diag, perm, busy ->
+    ) { configs, prefs, sys, busy ->
         NexusUiState(
             configs = configs.associateBy { it.channelKey },
-            carrierDiagnostics = diag,
-            permissionStatus = perm,
+            carrierDiagnostics = sys.first,
+            permissionStatus = sys.second,
             soundEffectsEnabled = prefs.first,
             routeRcsViaGoogleMessages = prefs.second,
             customization = prefs.third,
+            discoveredAudioApps = sys.third,
+            isImportingTone = busy.importingTone,
             isVerifyingEmail = busy.email,
             isVerifyingDiscord = busy.discord,
             isVerifyingMessenger = busy.messenger,
@@ -120,7 +138,8 @@ class NexusViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = NexusUiState(
             carrierDiagnostics = repository.getCarrierRcsDiagnostics(),
-            permissionStatus = repository.getPermissionStatus()
+            permissionStatus = repository.getPermissionStatus(),
+            discoveredAudioApps = repository.discoverAudioPickerApps()
         )
     )
 
@@ -128,11 +147,18 @@ class NexusViewModel(
         _diagnostics.value = repository.getCarrierRcsDiagnostics()
         val perm = repository.getPermissionStatus()
         _permissions.value = perm
+        refreshAudioPickerApps()
         if (perm.readContactsGranted) {
             viewModelScope.launch {
                 repository.relinkAllContactNames()
             }
         }
+    }
+
+    fun refreshAudioPickerApps() {
+        _discoveredAudioApps.value = repository.discoverAudioPickerApps(
+            uiState.value.customization.sknPackageName
+        )
     }
 
     fun buildDefaultSmsIntent(): Intent = repository.buildDefaultSmsIntent()
@@ -239,12 +265,78 @@ class NexusViewModel(
 
     fun setNotificationRingtone(uri: String?, title: String) {
         viewModelScope.launch {
+            repository.stopCustomTonePreview()
             repository.setNotificationRingtone(uri, title)
             _statusBanner.value = if (uri.isNullOrBlank()) {
                 "Notification alert set to BEAM Synth Chimes"
             } else {
                 "Notification alert sound: $title"
             }
+        }
+    }
+
+    fun importNotificationToneFromUri(uri: Uri, sourceLabel: String? = null) {
+        viewModelScope.launch {
+            _importingTone.value = true
+            val result = repository.importCustomNotificationTone(uri)
+            _importingTone.value = false
+            result.fold(
+                onSuccess = { imported ->
+                    repository.previewCustomNotificationTone(imported.uriString)
+                    val fromTag = sourceLabel?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                    _statusBanner.value = "Custom alert tone active$fromTag: ${imported.title}"
+                },
+                onFailure = { err ->
+                    repository.playErrorSound()
+                    _statusBanner.value = err.message ?: "Could not import selected audio tone"
+                }
+            )
+        }
+    }
+
+    fun previewActiveCustomTone() {
+        val activeUri = uiState.value.customization.notificationRingtoneUri
+        if (activeUri.isNullOrBlank()) {
+            repository.playReceiveSound()
+            return
+        }
+        repository.previewCustomNotificationTone(activeUri).onFailure { err ->
+            repository.playErrorSound()
+            _statusBanner.value = err.message ?: "Could not preview custom audio tone"
+        }
+    }
+
+    fun setSknPackageName(packageName: String?) {
+        viewModelScope.launch {
+            val clean = packageName?.trim()?.takeIf { it.isNotBlank() }
+            repository.setSknPackageName(clean)
+            _discoveredAudioApps.value = repository.discoverAudioPickerApps(clean)
+            _statusBanner.value = if (clean == null) {
+                "SKN package link cleared"
+            } else {
+                "SKN package linked: $clean"
+            }
+        }
+    }
+
+    fun buildSknLaunchIntent(packageName: String): Intent? =
+        repository.buildSknLaunchIntent(packageName)
+
+    fun copySknIntegrationSpec() {
+        val copied = repository.copyTextToClipboard(
+            label = "BEAM SKN Tone Contract",
+            text = CustomToneHelper.sknDirectIntegrationSpec()
+        )
+        _statusBanner.value = if (copied) {
+            "Copied SKN direct intent spec to clipboard"
+        } else {
+            "Could not access clipboard"
+        }
+    }
+
+    fun postStatusBanner(message: String) {
+        if (message.isNotBlank()) {
+            _statusBanner.value = message
         }
     }
 
@@ -414,6 +506,11 @@ class NexusViewModel(
             repository.disconnectIntegration(channelType)
             _statusBanner.value = "${channelType.displayName} bridge disconnected"
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        repository.stopCustomTonePreview()
     }
 
     class Factory(private val repository: BeamRepository) : ViewModelProvider.Factory {

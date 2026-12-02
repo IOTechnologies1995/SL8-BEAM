@@ -16,4 +16,5 @@
     <string name="empty_inbox_body">Set Beam as your default SMS/MMS service or link Email, Discord, and Messenger in Nexus to unify all communications.</string>
     <string name="empty_scheduled_title">No Armed Beams</string>
     <string name="empty_scheduled_body">Queue a timed transmission from any thread to transmit automatically across SMS, MMS, RCS, Email, Discord, or Messenger.</string>
+    <string name="action_set_beam_tone">Set as BEAM Tone</string>
 </resources>
